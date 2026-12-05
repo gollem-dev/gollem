@@ -201,7 +201,7 @@ func TestWebSearchLive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	client, err := claude.New(ctx, apiKey)
+	client, err := claude.New(ctx, apiKey, claude.WithModel("claude-sonnet-5-5"))
 	gt.NoError(t, err).Required()
 
 	// The request sets tool_choice to the web search tool, so this also checks
