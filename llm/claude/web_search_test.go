@@ -16,24 +16,29 @@ import (
 
 const webSearchTestModel = "claude-sonnet-5-5"
 
-// webSearchClients are the two clients a WebSearch is created from.
+var (
+	_ gollem.WebSearch = (*claude.Client)(nil)
+	_ gollem.WebSearch = (*claude.VertexClient)(nil)
+)
+
+// webSearchClients are the two clients that implement gollem.WebSearch.
 var webSearchClients = []struct {
 	name string
-	new  func(t *testing.T, baseURL string) *claude.WebSearch
+	new  func(t *testing.T, baseURL string) gollem.WebSearch
 }{
 	{
 		name: "Anthropic API",
-		new: func(t *testing.T, baseURL string) *claude.WebSearch {
+		new: func(t *testing.T, baseURL string) gollem.WebSearch {
 			t.Helper()
 			client, err := claude.New(context.Background(), "test-key",
 				claude.WithBaseURL(baseURL), claude.WithModel(webSearchTestModel))
 			gt.NoError(t, err).Required()
-			return claude.NewWebSearch(client)
+			return client
 		},
 	},
 	{
 		name: "Vertex AI",
-		new: func(t *testing.T, baseURL string) *claude.WebSearch {
+		new: func(t *testing.T, baseURL string) gollem.WebSearch {
 			t.Helper()
 			anthropicClient := anthropic.NewClient(
 				option.WithAPIKey("test-key"),
@@ -41,7 +46,7 @@ var webSearchClients = []struct {
 				option.WithMaxRetries(0),
 			)
 			client := claude.NewVertexClientWithAnthropicClient(&anthropicClient, claude.WithVertexModel(webSearchTestModel))
-			return claude.NewWebSearch(client)
+			return client
 		},
 	},
 }
@@ -69,7 +74,7 @@ const webSearchMessage = `{"id":"msg_1","type":"message","role":"assistant","mod
 
 func TestWebSearchRequest(t *testing.T) {
 	type testCase struct {
-		opts []claude.SearchOption
+		opts []gollem.WebSearchOption
 		// expectedTool is the web search tool expected in the request.
 		expectedTool string
 	}
@@ -79,7 +84,7 @@ func TestWebSearchRequest(t *testing.T) {
 			for _, c := range webSearchClients {
 				t.Run(c.name, func(t *testing.T) {
 					ss := newScriptedServer(t, webSearchMessage, nil)
-					_, err := c.new(t, ss.srv.URL).Search(context.Background(), "go latest release", tc.opts...)
+					_, err := c.new(t, ss.srv.URL).WebSearch(context.Background(), "go latest release", tc.opts...)
 					gt.NoError(t, err).Required()
 
 					body := ss.lastBody(t)
@@ -106,11 +111,11 @@ func TestWebSearchRequest(t *testing.T) {
 		expectedTool: `{"type":"web_search_20250305","name":"web_search","max_uses":1}`,
 	}))
 	t.Run("allowed domains", runTest(testCase{
-		opts:         []claude.SearchOption{claude.WithAllowedDomains("example.com", "example.org")},
+		opts:         []gollem.WebSearchOption{gollem.WithWebSearchAllowedDomains("example.com", "example.org")},
 		expectedTool: `{"type":"web_search_20250305","name":"web_search","max_uses":1,"allowed_domains":["example.com","example.org"]}`,
 	}))
 	t.Run("blocked domains", runTest(testCase{
-		opts:         []claude.SearchOption{claude.WithBlockedDomains("example.net")},
+		opts:         []gollem.WebSearchOption{gollem.WithWebSearchBlockedDomains("example.net")},
 		expectedTool: `{"type":"web_search_20250305","name":"web_search","max_uses":1,"blocked_domains":["example.net"]}`,
 	}))
 }
@@ -119,8 +124,8 @@ func TestWebSearchInvalidDomains(t *testing.T) {
 	for _, c := range webSearchClients {
 		t.Run(c.name, func(t *testing.T) {
 			ss := newScriptedServer(t, webSearchMessage, nil)
-			_, err := c.new(t, ss.srv.URL).Search(context.Background(), "q",
-				claude.WithAllowedDomains("example.com"), claude.WithBlockedDomains("example.org"))
+			_, err := c.new(t, ss.srv.URL).WebSearch(context.Background(), "q",
+				gollem.WithWebSearchAllowedDomains("example.com"), gollem.WithWebSearchBlockedDomains("example.org"))
 			gt.True(t, errors.Is(err, gollem.ErrInvalidParameter))
 			// Nothing was sent.
 			gt.A(t, ss.bodies).Length(0)
@@ -132,12 +137,12 @@ func TestWebSearchResponse(t *testing.T) {
 	for _, c := range webSearchClients {
 		t.Run(c.name, func(t *testing.T) {
 			ss := newScriptedServer(t, webSearchMessage, nil)
-			res, err := c.new(t, ss.srv.URL).Search(context.Background(), "latest go")
+			res, err := c.new(t, ss.srv.URL).WebSearch(context.Background(), "latest go")
 			gt.NoError(t, err).Required()
 
-			gt.Equal(t, &claude.WebSearchResult{
+			gt.Equal(t, &gollem.WebSearchResult{
 				Query: "go latest release",
-				Results: []claude.SearchResult{
+				Results: []gollem.SearchResult{
 					{
 						URL:      "https://example.com/release",
 						Title:    "Release notes",
@@ -167,12 +172,12 @@ func TestWebSearchError(t *testing.T) {
 	for _, c := range webSearchClients {
 		t.Run(c.name, func(t *testing.T) {
 			ss := newScriptedServer(t, message, nil)
-			res, err := c.new(t, ss.srv.URL).Search(context.Background(), "q")
+			res, err := c.new(t, ss.srv.URL).WebSearch(context.Background(), "q")
 			gt.Nil(t, res)
-			var wsErr *claude.WebSearchError
+			var wsErr *gollem.WebSearchError
 			gt.True(t, errors.As(err, &wsErr)).Required()
 			gt.Equal(t, "too_many_requests", wsErr.Code)
-			gt.False(t, errors.Is(err, claude.ErrNoWebSearch))
+			gt.False(t, errors.Is(err, gollem.ErrNoWebSearch))
 		})
 	}
 }
@@ -185,9 +190,9 @@ func TestWebSearchNotSearched(t *testing.T) {
 	for _, c := range webSearchClients {
 		t.Run(c.name, func(t *testing.T) {
 			ss := newScriptedServer(t, message, nil)
-			res, err := c.new(t, ss.srv.URL).Search(context.Background(), "q")
+			res, err := c.new(t, ss.srv.URL).WebSearch(context.Background(), "q")
 			gt.Nil(t, res)
-			gt.True(t, errors.Is(err, claude.ErrNoWebSearch))
+			gt.True(t, errors.Is(err, gollem.ErrNoWebSearch))
 		})
 	}
 }
@@ -206,7 +211,7 @@ func TestWebSearchLive(t *testing.T) {
 
 	// The request sets tool_choice to the web search tool, so this also checks
 	// that the API accepts tool_choice for a server tool.
-	res, err := claude.NewWebSearch(client).Search(ctx, "latest stable release of the Go programming language")
+	res, err := client.WebSearch(ctx, "latest stable release of the Go programming language")
 	gt.NoError(t, err).Required()
 	gt.NotEqual(t, "", res.Query)
 	gt.A(t, res.Results).Longer(0)

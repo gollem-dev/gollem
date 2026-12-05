@@ -287,19 +287,19 @@ Thinking blocks in a history are sent back only to a client with the same model 
 
 #### Web Search
 
-`claude.NewWebSearch` runs one web search with Claude's server-side web search tool (`web_search_20250305`) and returns the results. It is independent of sessions: it does not use or change any conversation history.
+`claude.Client` implements `gollem.WebSearch`, an optional interface that runs one web search with Claude's server-side web search tool (`web_search_20250305`) and returns the results. It is independent of sessions: it does not use or change any conversation history.
 
 ```go
-ws := claude.NewWebSearch(client) // *claude.Client or *claude.VertexClient
+var ws gollem.WebSearch = client // *claude.Client or *claude.VertexClient
 
-res, err := ws.Search(ctx, "latest Go release",
-    claude.WithAllowedDomains("example.com"), // or claude.WithBlockedDomains(...), not both
+res, err := ws.WebSearch(ctx, "latest Go release",
+    gollem.WithWebSearchAllowedDomains("example.com"), // or gollem.WithWebSearchBlockedDomains(...), not both
 )
 ```
 
-`Search` calls the Messages API once, with the client's model, authentication, max tokens, temperature, top-p and effort. The web search tool is limited to one search (`max_uses` 1) and is required with `tool_choice`. The request carries a short system prompt from gollem that asks Claude to search once and quote the relevant passages of each result; the client's system prompt and thinking configuration are not used. No response schema is sent, because Claude does not allow citations together with structured outputs.
+`WebSearch` calls the Messages API once, with the client's model, authentication, max tokens, temperature, top-p and effort. The web search tool is limited to one search (`max_uses` 1) and is required with `tool_choice`. The request carries a short system prompt from gollem that asks Claude to search once and quote the relevant passages of each result; the client's system prompt and thinking configuration are not used. No response schema is sent, because Claude does not allow citations together with structured outputs.
 
-`WebSearchResult` holds:
+`gollem.WebSearchResult` holds:
 
 - `Query`: the query Claude actually searched with. It can differ from the query you passed.
 - `Results`: each result's `URL`, `Title`, `PageAge` (as the provider wrote it, e.g. "April 30, 2025") and `Excerpts`. The excerpts are the `cited_text` of the answer's `web_search_result_location` citations for that URL, in the order cited, without duplicates. The page content (`encrypted_content`) is not exposed.
@@ -307,13 +307,11 @@ res, err := ws.Search(ctx, "latest Go release",
 
 Errors:
 
-- `gollem.ErrInvalidParameter` when both `WithAllowedDomains` and `WithBlockedDomains` are given. Nothing is sent.
-- `*claude.WebSearchError` when the search failed on Anthropic's side. `Code` holds the provider's code unchanged, such as `too_many_requests`, `unavailable`, `invalid_input` or `query_too_long`. Retrieve it with `errors.As`.
-- `claude.ErrNoWebSearch` when Claude answered without searching.
+- `gollem.ErrInvalidParameter` when both `WithWebSearchAllowedDomains` and `WithWebSearchBlockedDomains` are given. Nothing is sent.
+- `*gollem.WebSearchError` when the search failed on Anthropic's side. `Code` holds the provider's code unchanged, such as `too_many_requests`, `unavailable`, `invalid_input` or `query_too_long`. Retrieve it with `errors.As`.
+- `gollem.ErrNoWebSearch` when Claude answered without searching.
 
-`Search` does not retry; the caller decides whether to.
-
-The Vertex AI client works the same way: pass a `*claude.VertexClient` to `claude.NewWebSearch`.
+`WebSearch` does not retry; the caller decides whether to.
 
 ### Environment Variables
 
@@ -404,7 +402,7 @@ client, err := claude.NewWithVertex(ctx, region, projectID,
 
 #### Web Search
 
-`claude.NewWebSearch` accepts a `*claude.VertexClient` and works the same way as with the Anthropic API client. See [Web Search](#web-search).
+`claude.VertexClient` also implements `gollem.WebSearch` and works the same way as the Anthropic API client. See [Web Search](#web-search).
 
 #### Issuer Scope
 
