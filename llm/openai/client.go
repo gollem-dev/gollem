@@ -312,11 +312,6 @@ func (c *Client) Model() string { return c.defaultModel }
 // It converts the provided tools to OpenAI's tool format and initializes a new chat session.
 func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error) {
 	cfg := gollem.NewSessionConfig(options...)
-	// Web search is not dropped silently: the caller asked for searches that
-	// this provider cannot run.
-	if cfg.WebSearch() != nil {
-		return nil, goerr.Wrap(gollem.ErrUnsupportedWebSearch, "web search is not supported", goerr.V("provider", gollem.LLMTypeOpenAI))
-	}
 	issuer := gollem.Issuer{Provider: gollem.LLMTypeOpenAI, Model: c.defaultModel, Scope: c.issuerScope}
 
 	if c.useResponsesAPI {

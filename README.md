@@ -131,15 +131,18 @@ result, _ := session.Generate(ctx, []gollem.Input{img, pdf, gollem.Text("Describ
 
 ### Web Search
 
-Let Claude search the web on the provider's servers and get the queries, results, citations and billed search count. [Learn more →](docs/llm.md#web-search)
+Search the web with Claude's server-side web search and get the results, the excerpts Claude quoted, and the token and search counts for the cost. [Learn more →](docs/llm.md#web-search)
 
 ```go
-session, _ := client.NewSession(ctx, gollem.WithSessionWebSearch(gollem.WebSearch{MaxUses: 3}))
-resp, _ := session.Generate(ctx, []gollem.Input{gollem.Text("What changed in the latest Go release?")})
-
-for _, c := range resp.WebSearchCitations {
-	fmt.Println(c.URL, c.CitedText)
+ws := claude.NewWebSearch(client) // *claude.Client or *claude.VertexClient
+res, err := ws.Search(ctx, "latest Go release", claude.WithAllowedDomains("example.com"))
+if err != nil {
+	return err
 }
+for _, r := range res.Results {
+	fmt.Println(r.URL, r.Title, r.PageAge, r.Excerpts)
+}
+fmt.Println("billed searches:", res.WebSearchRequests, "tokens:", res.InputToken, res.OutputToken)
 ```
 
 ### Structured Output

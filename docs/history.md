@@ -108,7 +108,7 @@ A session accepts a History created by any provider; the clients do not check `L
 
 ### Provider-bound data
 
-Some providers return data that only they can interpret and that must be sent back unchanged, such as Claude thinking signatures and redacted thinking, Claude web search blocks, and Gemini thought signatures. The history stores this data in `MessageContent.Provider` together with its issuer:
+Some providers return data that only they can interpret and that must be sent back unchanged, such as Claude thinking signatures and redacted thinking, and Gemini thought signatures. The history stores this data in `MessageContent.Provider` together with its issuer:
 
 ```go
 type Issuer struct {
@@ -120,23 +120,19 @@ type Issuer struct {
 
 Two issuers are the same only when all three fields are equal. The built-in clients record their issuer on every thinking content, including the reasoning of OpenAI and Ollama, which has no signature. The Gemini client also records it on text, tool call, image and PDF content that carries a thought signature. The Claude client also records it on every tool call the API returned, together with the arguments JSON as the API returned it. When the history is sent back to the same issuer and that JSON still decodes to the tool call's `Arguments`, the client sends that JSON instead of encoding `Arguments`, so the keys keep the order the API returned. The Anthropic SDK still applies its own string escaping when it sends the request, so the bytes can differ from the API response. When `Arguments` have been edited, or the destination is another issuer, the client encodes `Arguments`, which sorts the keys alphabetically.
 
-The Claude client records its issuer on every web search call (`web_search_call`) and web search result (`web_search_result`) content, together with the block as the API returned it. The result block carries page content that only Claude can read, and the API requires both blocks back unchanged to continue the conversation, so the client sends the recorded blocks back as they are. The content itself holds only the query, the results (URL, title and page age) and the error code. A web search content without a recorded block cannot be sent, and the client returns `gollem.ErrInvalidHistoryData`.
-
 Before a client converts a history to its API format, it applies `gollem.FilterProviderData` with its own issuer as the destination:
 
 | Content | Provider-bound data | Sent to the destination |
 |---------|---------------------|-------------------------|
 | thinking | issued by the destination | as is, with its data |
 | thinking | issued by another issuer, or none | not sent |
-| web search call, web search result | issued by the destination | as is, with its data |
-| web search call, web search result | issued by another issuer, or none | not sent |
 | any other type | issued by the destination | as is, with its data |
 | any other type | issued by another issuer | without its data |
 | any other type | none | as is |
 
 A message left with no content is not sent. `FilterProviderData` does not modify the history.
 
-As a result, a session receives thinking and web search blocks only from a client with the same provider, model and scope. When you switch the model or the provider of a conversation, the earlier thinking and web searches are not sent, while the text, tool calls and tool results are. A thinking content you create with `gollem.NewThinkingContent` has no issuer and is not sent to any provider.
+As a result, a session receives thinking only from a client with the same provider, model and scope. When you switch the model or the provider of a conversation, the earlier thinking is not sent, while the text, tool calls and tool results are. A thinking content you create with `gollem.NewThinkingContent` has no issuer and is not sent to any provider.
 
 ### Setting an issuer scope
 
@@ -169,7 +165,7 @@ A custom `LLMClient` and `Session` follow the same rules as the built-in clients
 2. Before converting a history to your API format, call `gollem.FilterProviderData` with the session's issuer.
 3. Use a `Provider` value other than the `LLMType` constants of the built-in clients. With the same provider, model and an empty scope, the data your client records is sent by the built-in client to its API. Use a built-in value only when your client is meant to exchange provider-bound data with that built-in client.
 4. Store data that belongs to no text or tool call, such as an opaque block returned on its own, on a thinking content with empty text. `FilterProviderData` then removes it for other issuers, and it adds no element to `Response.Thoughts`.
-5. Do not add your own `MessageContentType`. `FilterProviderData` keeps content of a type other than thinking, web search call and web search result even when another issuer created it, and a built-in client returns an error or skips content of a type it does not know.
+5. Do not add your own `MessageContentType`. `FilterProviderData` keeps content of a type other than thinking even when another issuer created it, and a built-in client returns an error or skips content of a type it does not know.
 
 ```go
 issuer := gollem.Issuer{Provider: "my-provider", Model: s.model, Scope: s.scope}

@@ -585,12 +585,6 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 				streamedResponse.Thoughts = append(streamedResponse.Thoughts, output.Thoughts...)
 				streamedResponse.FunctionCalls = append(streamedResponse.FunctionCalls, output.FunctionCalls...)
 				streamedResponse.OtherBlockTypes = append(streamedResponse.OtherBlockTypes, output.OtherBlockTypes...)
-				streamedResponse.WebSearches = append(streamedResponse.WebSearches, output.WebSearches...)
-				streamedResponse.WebSearchCitations = append(streamedResponse.WebSearchCitations, output.WebSearchCitations...)
-				// The billed search count arrives on one chunk, like the finish reason.
-				if output.WebSearchRequests > 0 {
-					streamedResponse.WebSearchRequests = output.WebSearchRequests
-				}
 				// The finish reason arrives on one chunk, possibly followed by
 				// chunks without it, so keep the value instead of the last chunk's.
 				if output.FinishReason != "" {

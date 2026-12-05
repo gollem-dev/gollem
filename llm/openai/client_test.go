@@ -1746,22 +1746,3 @@ func TestChatReasoningOnlyMessageIsSentBack(t *testing.T) {
 	gt.Equal(t, "assistant", messages[1].Role)
 	gt.Equal(t, "only reasoning", messages[1].ReasoningContent)
 }
-
-func TestWebSearchUnsupported(t *testing.T) {
-	type testCase struct {
-		options []openai.Option
-	}
-
-	runTest := func(tc testCase) func(t *testing.T) {
-		return func(t *testing.T) {
-			ctx := context.Background()
-			client, err := openai.New(ctx, "test-key", tc.options...)
-			gt.NoError(t, err).Required()
-			_, err = client.NewSession(ctx, gollem.WithSessionWebSearch(gollem.WebSearch{}))
-			gt.True(t, errors.Is(err, gollem.ErrUnsupportedWebSearch))
-		}
-	}
-
-	t.Run("chat completions", runTest(testCase{}))
-	t.Run("responses API", runTest(testCase{options: []openai.Option{openai.WithResponsesAPI()}}))
-}

@@ -64,8 +64,8 @@ type ProviderData struct {
 }
 
 // FilterProviderData returns the messages to send to the provider identified
-// by dest. A thinking, web search call or web search result content is kept
-// only when its ProviderData was issued by dest. Any other content is kept, without its ProviderData when that was
+// by dest. A thinking content is kept only when its ProviderData was issued by
+// dest. Any other content is kept, without its ProviderData when that was
 // issued by someone else. A message left with no content is removed. The
 // input is not modified.
 //
@@ -93,7 +93,7 @@ func FilterProviderData(messages []Message, dest Issuer) []Message {
 		contents := make([]MessageContent, 0, len(msg.Contents))
 		for _, c := range msg.Contents {
 			issuedByDest := c.Provider != nil && c.Provider.Issuer.Equal(dest)
-			if isProviderBoundType(c.Type) {
+			if c.Type == MessageContentTypeThinking {
 				if issuedByDest {
 					contents = append(contents, c)
 				}
@@ -114,17 +114,6 @@ func FilterProviderData(messages []Message, dest Issuer) []Message {
 	return filtered
 }
 
-// isProviderBoundType reports whether a content of type t is meaningful only to
-// the issuer of its ProviderData, and is therefore removed for any other
-// destination.
-func isProviderBoundType(t MessageContentType) bool {
-	switch t {
-	case MessageContentTypeThinking, MessageContentTypeWebSearchCall, MessageContentTypeWebSearchResult:
-		return true
-	}
-	return false
-}
-
 // MessageContentType represents the type of content in a message
 type MessageContentType string
 
@@ -135,15 +124,6 @@ const (
 	MessageContentTypeToolCall     MessageContentType = "tool_call"
 	MessageContentTypeToolResponse MessageContentType = "tool_response"
 	MessageContentTypeThinking     MessageContentType = "thinking"
-	// MessageContentTypeWebSearchCall is a web search that the provider ran on
-	// its own servers. The block the provider returned is kept in
-	// ProviderData, so it is sent back only to the same issuer.
-	MessageContentTypeWebSearchCall MessageContentType = "web_search_call"
-	// MessageContentTypeWebSearchResult is the results of a web search that
-	// the provider ran on its own servers. The block the provider returned,
-	// including the page content only the provider can read, is kept in
-	// ProviderData, so it is sent back only to the same issuer.
-	MessageContentTypeWebSearchResult MessageContentType = "web_search_result"
 )
 
 // TextContent represents text content in a message
@@ -183,21 +163,6 @@ type ToolResponseContent struct {
 	Name       string                 `json:"name,omitempty"`     // Tool/function name (required for Gemini)
 	Response   map[string]interface{} `json:"response"`           // Response content
 	IsError    bool                   `json:"is_error,omitempty"` // Whether this is an error response (Claude)
-}
-
-// WebSearchCallContent represents a web search that the provider ran on its
-// own servers.
-type WebSearchCallContent struct {
-	ID    string `json:"id"`    // Search ID for matching with the result
-	Query string `json:"query"` // Search query the model wrote
-}
-
-// WebSearchResultContent represents the results of a web search that the
-// provider ran on its own servers.
-type WebSearchResultContent struct {
-	CallID    string            `json:"call_id"`              // ID of the corresponding search
-	Results   []WebSearchResult `json:"results,omitempty"`    // Empty when the search failed
-	ErrorCode string            `json:"error_code,omitempty"` // Provider's error code when the search failed
 }
 
 // makeContent marshals v into JSON and wraps it in a MessageContent with the given type.
@@ -269,22 +234,6 @@ func NewToolResponseContent(toolCallID, name string, response map[string]interfa
 	})
 }
 
-// NewWebSearchCallContent creates a new web search call message content
-func NewWebSearchCallContent(id, query string) (MessageContent, error) {
-	return makeContent(MessageContentTypeWebSearchCall, WebSearchCallContent{ID: id, Query: query})
-}
-
-// NewWebSearchResultContent creates a new web search result message content.
-// errorCode is the provider's error code when the search failed, and empty
-// otherwise.
-func NewWebSearchResultContent(callID string, results []WebSearchResult, errorCode string) (MessageContent, error) {
-	return makeContent(MessageContentTypeWebSearchResult, WebSearchResultContent{
-		CallID:    callID,
-		Results:   results,
-		ErrorCode: errorCode,
-	})
-}
-
 // Helper methods for extracting content from MessageContent
 
 // GetTextContent extracts text content from a MessageContent
@@ -315,14 +264,4 @@ func (mc *MessageContent) GetToolResponseContent() (*ToolResponseContent, error)
 // GetThinkingContent extracts thinking content from a MessageContent
 func (mc *MessageContent) GetThinkingContent() (*ThinkingContent, error) {
 	return decodeContent[ThinkingContent](MessageContentTypeThinking, mc)
-}
-
-// GetWebSearchCallContent extracts web search call content from a MessageContent
-func (mc *MessageContent) GetWebSearchCallContent() (*WebSearchCallContent, error) {
-	return decodeContent[WebSearchCallContent](MessageContentTypeWebSearchCall, mc)
-}
-
-// GetWebSearchResultContent extracts web search result content from a MessageContent
-func (mc *MessageContent) GetWebSearchResultContent() (*WebSearchResultContent, error) {
-	return decodeContent[WebSearchResultContent](MessageContentTypeWebSearchResult, mc)
 }

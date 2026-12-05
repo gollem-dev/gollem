@@ -386,9 +386,6 @@ func (c *Client) Model() string { return c.defaultModel }
 // It converts the provided tools to Claude's tool format and initializes a new chat session.
 func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error) {
 	cfg := gollem.NewSessionConfig(options...)
-	if err := validateWebSearch(cfg); err != nil {
-		return nil, err
-	}
 
 	// Convert gollem.Tool to anthropic.ToolUnionParam
 	claudeTools := make([]anthropic.ToolUnionParam, len(cfg.Tools()))
@@ -679,7 +676,6 @@ func buildMessageParams(
 		request.System = systemPrompt
 	}
 
-	tools = withWebSearchTool(tools, cfg)
 	if len(tools) > 0 {
 		request.Tools = tools
 	}
@@ -707,8 +703,6 @@ const (
 	streamBlockThinking
 	streamBlockRedactedThinking
 	streamBlockToolUse
-	streamBlockServerToolUse
-	streamBlockWebSearchToolResult
 )
 
 // streamBlock accumulates one content block of a streamed response.
@@ -719,14 +713,6 @@ type streamBlock struct {
 	signature string
 	data      string
 	toolUse   anthropic.ContentBlockParamUnion
-
-	// serverToolUse is the server_tool_use block as started. Its input is
-	// accumulated in input and fixed on content_block_stop.
-	serverToolUse anthropic.ServerToolUseBlock
-	input         strings.Builder
-	// param is the block to keep in the history, for server_tool_use and
-	// web_search_tool_result blocks.
-	param anthropic.ContentBlockParamUnion
 }
 
 // streamBlocks holds the content blocks of a streamed response in the order
@@ -745,17 +731,6 @@ func (x *streamBlocks) at(index int64, kind streamBlockKind) *streamBlock {
 	b := &streamBlock{index: index, kind: kind}
 	*x = append(*x, b)
 	return b
-}
-
-// find returns the block with the given event index, or nil when the stream
-// has not started it.
-func (x streamBlocks) find(index int64) *streamBlock {
-	for _, b := range x {
-		if b.index == index {
-			return b
-		}
-	}
-	return nil
 }
 
 // params converts the blocks to the content of an assistant message, keeping
@@ -781,10 +756,6 @@ func (x streamBlocks) params() []anthropic.ContentBlockParamUnion {
 		case streamBlockToolUse:
 			if b.toolUse.OfToolUse != nil {
 				content = append(content, b.toolUse)
-			}
-		case streamBlockServerToolUse, streamBlockWebSearchToolResult:
-			if b.param.OfServerToolUse != nil || b.param.OfWebSearchToolResult != nil {
-				content = append(content, b.param)
 			}
 		}
 	}
@@ -819,8 +790,6 @@ func generateClaudeStream(
 	var totalOutputTokens int
 	var totalCacheCreation int
 	var totalCacheRead int
-	// webSearchQueries maps each web_search server_tool_use ID to its query.
-	webSearchQueries := make(map[string]string)
 
 	go func() {
 		defer close(responseChan)
@@ -858,7 +827,6 @@ func generateClaudeStream(
 					totalOutputTokens = int(messageDelta.Usage.OutputTokens)
 				}
 				if messageDelta.Delta.StopReason != "" {
-					response.WebSearchRequests = int(messageDelta.Usage.ServerToolUse.WebSearchRequests)
 					response.FinishReason = string(messageDelta.Delta.StopReason)
 					response.StopSequence = messageDelta.Delta.StopSequence
 					response.Refusal = refusalFrom(messageDelta.Delta.StopReason, messageDelta.Delta.StopDetails)
@@ -902,21 +870,8 @@ func generateClaudeStream(
 					blocks.at(deltaEvent.Index, streamBlockThinking).signature += deltaEvent.Delta.AsSignatureDelta().Signature
 				case "input_json_delta":
 					jsonDelta := deltaEvent.Delta.AsInputJSONDelta()
-					// The input of a server_tool_use block is not a function
-					// call; passing it to acc would report a call to a
-					// function that does not exist.
-					if b := blocks.find(deltaEvent.Index); b != nil && b.kind == streamBlockServerToolUse {
-						b.input.WriteString(jsonDelta.PartialJSON)
-						break
-					}
 					if jsonDelta.PartialJSON != "" {
 						acc.Arguments += jsonDelta.PartialJSON
-					}
-				case "citations_delta":
-					citation := deltaEvent.Delta.AsCitationsDelta().Citation
-					if citation.Type == webSearchResultLocation {
-						response.WebSearchCitations = append(response.WebSearchCitations,
-							webSearchCitationFrom(citation.AsWebSearchResultLocation()))
 					}
 				}
 			case "content_block_start":
@@ -940,33 +895,8 @@ func generateClaudeStream(
 					b.signature += thinking.Signature
 				case "redacted_thinking":
 					blocks.at(startEvent.Index, streamBlockRedactedThinking).data = startEvent.ContentBlock.AsRedactedThinking().Data
-				case "server_tool_use":
-					blocks.at(startEvent.Index, streamBlockServerToolUse).serverToolUse = startEvent.ContentBlock.AsServerToolUse()
-				case "web_search_tool_result":
-					p := startEvent.ContentBlock.AsWebSearchToolResult().ToParam()
-					blocks.at(startEvent.Index, streamBlockWebSearchToolResult).param =
-						anthropic.ContentBlockParamUnion{OfWebSearchToolResult: &p}
-					response.WebSearches = append(response.WebSearches,
-						webSearchCallFromParam(&p, webSearchQueries[p.ToolUseID]))
-					response.InputToken = totalInputTokens
-					response.OutputToken = totalOutputTokens
-					response.CacheCreationInputToken = totalCacheCreation
-					response.CacheReadInputToken = totalCacheRead
 				}
 			case "content_block_stop":
-				if b := blocks.find(event.AsContentBlockStop().Index); b != nil && b.kind == streamBlockServerToolUse {
-					p, query, err := streamedServerToolUse(b)
-					if err != nil {
-						response.Error = err
-						responseChan <- response
-						return
-					}
-					b.param = anthropic.ContentBlockParamUnion{OfServerToolUse: p}
-					if p.Name == anthropic.ServerToolUseBlockParamNameWebSearch {
-						webSearchQueries[p.ID] = query
-					}
-					break
-				}
 				if acc.ID != "" && acc.Name != "" {
 					funcCall, err := acc.accumulate()
 					if err != nil {
@@ -998,8 +928,7 @@ func generateClaudeStream(
 			}
 
 			if len(response.Texts) > 0 || len(response.Thoughts) > 0 || len(response.FunctionCalls) > 0 ||
-				response.FinishReason != "" || len(response.OtherBlockTypes) > 0 ||
-				len(response.WebSearches) > 0 || len(response.WebSearchCitations) > 0 {
+				response.FinishReason != "" || len(response.OtherBlockTypes) > 0 {
 				responseChan <- response
 			}
 		}
@@ -1110,9 +1039,6 @@ func toResponseStream(ch <-chan *gollem.ContentResponse) <-chan *gollem.Response
 				StopSequence:            streamResp.StopSequence,
 				OtherBlockTypes:         streamResp.OtherBlockTypes,
 				Refusal:                 streamResp.Refusal,
-				WebSearches:             streamResp.WebSearches,
-				WebSearchCitations:      streamResp.WebSearchCitations,
-				WebSearchRequests:       streamResp.WebSearchRequests,
 			}
 		}
 	}()
@@ -1177,12 +1103,7 @@ func processResponseWithContentType(ctx context.Context, resp *anthropic.Message
 		FinishReason:            string(resp.StopReason),
 		StopSequence:            resp.StopSequence,
 		Refusal:                 refusalFrom(resp.StopReason, resp.StopDetails),
-		WebSearchRequests:       int(resp.Usage.ServerToolUse.WebSearchRequests),
 	}
-
-	// webSearchQueries maps each web_search server_tool_use ID to its query.
-	// The API returns the server_tool_use block before its result.
-	webSearchQueries := make(map[string]string)
 
 	for _, content := range resp.Content {
 		response.OtherBlockTypes, response.Thoughts = appendOtherBlock(response.OtherBlockTypes, response.Thoughts, content)
@@ -1197,21 +1118,6 @@ func processResponseWithContentType(ctx context.Context, resp *anthropic.Message
 			}
 
 			response.Texts = append(response.Texts, text)
-			response.WebSearchCitations = append(response.WebSearchCitations, webSearchCitations(textBlock.Citations)...)
-		case "server_tool_use":
-			block := content.AsServerToolUse()
-			if block.Name != anthropic.ServerToolUseBlockNameWebSearch {
-				continue
-			}
-			query, err := webSearchQuery(block.Input)
-			if err != nil {
-				response.Error = goerr.Wrap(err, "failed to read web search query", goerr.V("id", block.ID))
-				return response
-			}
-			webSearchQueries[block.ID] = query
-		case "web_search_tool_result":
-			block := content.AsWebSearchToolResult()
-			response.WebSearches = append(response.WebSearches, webSearchCallFromBlock(block, webSearchQueries[block.ToolUseID]))
 		case "tool_use":
 			toolUseBlock := content.AsToolUse()
 			args, err := jsonutil.DecodeObject(toolUseBlock.Input)
@@ -1289,10 +1195,6 @@ func (s *Session) Generate(ctx context.Context, input []gollem.Input, opts ...go
 
 		// Process response and extract content
 		processedResp := processResponseWithContentType(ctx, resp, needsJSONExtraction(s.cfg, opts...))
-		if processedResp.Error != nil {
-			llmErr = processedResp.Error
-			return nil, processedResp.Error
-		}
 
 		// Set trace data for defer.
 		// Record only messages added in this turn; previous turns are already
@@ -1320,9 +1222,6 @@ func (s *Session) Generate(ctx context.Context, input []gollem.Input, opts ...go
 			StopSequence:            processedResp.StopSequence,
 			OtherBlockTypes:         processedResp.OtherBlockTypes,
 			Refusal:                 processedResp.Refusal,
-			WebSearches:             processedResp.WebSearches,
-			WebSearchCitations:      processedResp.WebSearchCitations,
-			WebSearchRequests:       processedResp.WebSearchRequests,
 		}, nil
 	}
 
@@ -1351,9 +1250,6 @@ func (s *Session) Generate(ctx context.Context, input []gollem.Input, opts ...go
 		StopSequence:            contentResp.StopSequence,
 		OtherBlockTypes:         contentResp.OtherBlockTypes,
 		Refusal:                 contentResp.Refusal,
-		WebSearches:             contentResp.WebSearches,
-		WebSearchCitations:      contentResp.WebSearchCitations,
-		WebSearchRequests:       contentResp.WebSearchRequests,
 	}, nil
 }
 
@@ -1434,16 +1330,6 @@ func applyPromptCacheBreakpoints(request *anthropic.MessageNewParams) {
 			toolCopy := *src
 			toolCopy.CacheControl = cc
 			tools[n-1].OfTool = &toolCopy
-			request.Tools = tools
-		}
-		// The web search tool is always last when enabled; withWebSearchTool
-		// builds a fresh value, but it is copied anyway for the same reason.
-		if src := request.Tools[n-1].OfWebSearchTool20250305; src != nil {
-			tools := make([]anthropic.ToolUnionParam, n)
-			copy(tools, request.Tools)
-			toolCopy := *src
-			toolCopy.CacheControl = cc
-			tools[n-1].OfWebSearchTool20250305 = &toolCopy
 			request.Tools = tools
 		}
 	}
@@ -1681,11 +1567,6 @@ func countTokensWithParams(
 					OfTool: tool.OfTool,
 				})
 			}
-			if tool.OfWebSearchTool20250305 != nil {
-				countTools = append(countTools, anthropic.MessageCountTokensToolUnionParam{
-					OfWebSearchTool20250305: tool.OfWebSearchTool20250305,
-				})
-			}
 		}
 		params.Tools = countTools
 	}
@@ -1734,7 +1615,6 @@ func (s *Session) CountToken(ctx context.Context, input ...gollem.Input) (int, e
 
 	toolsCopy := make([]anthropic.ToolUnionParam, len(s.tools))
 	copy(toolsCopy, s.tools)
-	toolsCopy = withWebSearchTool(toolsCopy, s.cfg)
 
 	return countTokensWithParams(
 		ctx,

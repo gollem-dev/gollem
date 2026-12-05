@@ -80,10 +80,6 @@ var (
 	// the requested operation, such as CountToken on Ollama.
 	ErrUnsupportedOperation = errors.New("operation is not supported by the provider")
 
-	// ErrUnsupportedWebSearch is returned by NewSession when web search is
-	// enabled with WithSessionWebSearch and the provider does not support it.
-	ErrUnsupportedWebSearch = errors.New("web search is not supported by the provider")
-
 	// ErrTagTokenExceeded is a tag for errors caused by token limit exceeded
 	ErrTagTokenExceeded = goerr.NewTag("token_exceeded")
 )

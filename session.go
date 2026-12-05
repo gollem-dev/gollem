@@ -30,7 +30,6 @@ type SessionConfig struct {
 	tools          []Tool
 	responseSchema *Parameter
 	promptCache    bool
-	webSearch      *WebSearch
 
 	// Middleware fields (ToolMiddleware excluded - managed at Agent layer)
 	contentBlockMiddlewares  []ContentBlockMiddleware
@@ -75,17 +74,6 @@ func (c *SessionConfig) ResponseSchema() *Parameter {
 // PromptCache reports whether provider prompt caching is enabled for the session.
 func (c *SessionConfig) PromptCache() bool {
 	return c.promptCache
-}
-
-// WebSearch returns the web search settings of the session, or nil when web
-// search is not enabled. The returned value is a copy, so changing it does not
-// change the session configuration.
-func (c *SessionConfig) WebSearch() *WebSearch {
-	if c.webSearch == nil {
-		return nil
-	}
-	ws := c.webSearch.clone()
-	return &ws
 }
 
 // NewSessionConfig creates a new session configuration. This is required for only LLM client implementations.
@@ -191,68 +179,6 @@ func WithSessionResponseSchema(schema *Parameter) SessionOption {
 func WithSessionPromptCache(enabled bool) SessionOption {
 	return func(cfg *SessionConfig) {
 		cfg.promptCache = enabled
-	}
-}
-
-// WebSearch is the settings of the web search that the provider runs on its
-// own servers during a Generate or Stream call. The results are reported in
-// Response.WebSearches, Response.WebSearchCitations and
-// Response.WebSearchRequests.
-type WebSearch struct {
-	// AllowedDomains limits the search results to these domains. It cannot be
-	// set together with BlockedDomains.
-	AllowedDomains []string
-	// BlockedDomains removes these domains from the search results. It cannot
-	// be set together with AllowedDomains.
-	BlockedDomains []string
-	// MaxUses is the maximum number of searches in one Generate or Stream
-	// call. 0 means the provider's default.
-	MaxUses int
-}
-
-// clone returns a copy of ws that shares no slice with it.
-func (ws WebSearch) clone() WebSearch {
-	return WebSearch{
-		AllowedDomains: cloneStrings(ws.AllowedDomains),
-		BlockedDomains: cloneStrings(ws.BlockedDomains),
-		MaxUses:        ws.MaxUses,
-	}
-}
-
-// cloneStrings returns a copy of s, keeping nil as nil.
-func cloneStrings(s []string) []string {
-	if s == nil {
-		return nil
-	}
-	return append([]string{}, s...)
-}
-
-// WithSessionWebSearch enables the web search that the provider runs on its
-// own servers. Currently only the Claude provider supports it (both the
-// Anthropic API and Vertex AI clients); the other providers return
-// ErrUnsupportedWebSearch from NewSession, so that a requested search is never
-// dropped silently. A client returns ErrInvalidParameter from NewSession when
-// both AllowedDomains and BlockedDomains are set or MaxUses is negative.
-//
-// It is a session option and not a per-call option: the search tool is sent as
-// part of the tool list, and Claude binds thinking blocks to the tool list they
-// were generated with, so the tool list cannot change in the middle of a
-// conversation.
-//
-// Do not use it together with a response schema (WithSessionResponseSchema or
-// a per-call schema): Claude does not allow citations, which web search
-// results carry, together with structured outputs.
-//
-// Usage:
-//
-//	session, err := client.NewSession(ctx, gollem.WithSessionWebSearch(gollem.WebSearch{
-//	    AllowedDomains: []string{"example.com"},
-//	    MaxUses:        3,
-//	}))
-func WithSessionWebSearch(ws WebSearch) SessionOption {
-	return func(cfg *SessionConfig) {
-		c := ws.clone()
-		cfg.webSearch = &c
 	}
 }
 

@@ -216,11 +216,6 @@ func (c *Client) Model() string { return c.model }
 // NewSession creates a new session with the Ollama server.
 func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error) {
 	cfg := gollem.NewSessionConfig(options...)
-	// Web search is not dropped silently: the caller asked for searches that
-	// this provider cannot run.
-	if cfg.WebSearch() != nil {
-		return nil, goerr.Wrap(gollem.ErrUnsupportedWebSearch, "web search is not supported", goerr.V("provider", gollem.LLMTypeOllama))
-	}
 
 	tools := make([]tool, len(cfg.Tools()))
 	for i, t := range cfg.Tools() {
