@@ -87,7 +87,9 @@ func TestWebSearchRequest(t *testing.T) {
 					gt.NoError(t, json.Unmarshal(body["tools"], &tools)).Required()
 					gt.A(t, tools).Length(1).Required()
 					assertJSONEqual(t, tc.expectedTool, tools[0])
-					assertJSONEqual(t, `{"type":"tool","name":"web_search"}`, body["tool_choice"])
+					// Current models reject tool_choice of type "tool", so none is sent.
+					_, hasToolChoice := body["tool_choice"]
+					gt.False(t, hasToolChoice)
 
 					// The query is the user message, and no response schema is sent.
 					messages := recordedMessages(t, body)
@@ -204,8 +206,6 @@ func TestWebSearchLive(t *testing.T) {
 	client, err := claude.New(ctx, apiKey, claude.WithModel("claude-sonnet-5-5"))
 	gt.NoError(t, err).Required()
 
-	// The request sets tool_choice to the web search tool, so this also checks
-	// that the API accepts tool_choice for a server tool.
 	res, err := client.WebSearch(ctx, "latest stable release of the Go programming language")
 	gt.NoError(t, err).Required()
 	gt.NotEqual(t, "", res.Query)

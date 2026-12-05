@@ -308,7 +308,7 @@ res, err := client.WebSearch(ctx, "latest Go release", // client is a *claude.Cl
 )
 ```
 
-`WebSearch` calls the Messages API once, with the client's model, authentication, max tokens, temperature, top-p and effort. The web search tool is limited to one search (`max_uses` 1) and is required with `tool_choice`. The request carries a short system prompt from gollem that asks Claude to search once and quote the relevant passages of each result; the client's system prompt and thinking configuration are not used. No response schema is sent, because Claude does not allow citations together with structured outputs.
+`WebSearch` calls the Messages API once, with the client's model, authentication, max tokens, temperature, top-p and effort. The web search tool is limited to one search (`max_uses` 1). `tool_choice` is not sent, because current models reject `tool_choice` of type `tool` or `any`; instead, the request carries a short system prompt from gollem that asks Claude to search once and quote the relevant passages of each result. When Claude answers without searching, `WebSearch` returns `gollem.ErrNoWebSearch`. The client's system prompt and thinking configuration are not used. No response schema is sent, because Claude does not allow citations together with structured outputs.
 
 `gollem.WebSearchResult` holds:
 

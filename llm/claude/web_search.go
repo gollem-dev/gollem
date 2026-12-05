@@ -16,19 +16,17 @@ import (
 const webSearchSystemPrompt = "Search the web exactly once with the given query. " +
 	"Then, for each search result, quote verbatim the passages that are relevant to the query, citing the result."
 
-// webSearchToolName is the name of the web search server tool.
-const webSearchToolName = "web_search"
-
 // WebSearch runs one web search with Claude's server-side web search tool
 // (web_search_20250305). It calls the
 // Messages API once with the client's model, authentication and generation
-// parameters (max tokens, temperature, top-p and effort), the tool limited to
-// one search, and tool_choice set to the tool. A short system prompt from
-// gollem asks the model to quote the relevant passages of each result, which
-// become SearchResult.Excerpts. The client's system prompt and thinking
-// configuration are not used: tool_choice set to a tool cannot be combined
-// with thinking. No response schema is sent, because Claude does not allow
-// citations together with structured outputs.
+// parameters (max tokens, temperature, top-p and effort) and the tool limited
+// to one search. tool_choice is not sent, because current models reject
+// tool_choice of type "tool" or "any"; a short system prompt from gollem asks
+// the model to search once and to quote the relevant passages of each result,
+// which become SearchResult.Excerpts. When the model answers without
+// searching, it returns gollem.ErrNoWebSearch. The client's system prompt and
+// thinking configuration are not used. No response schema is sent, because
+// Claude does not allow citations together with structured outputs.
 func (c *Client) WebSearch(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error) {
 	return webSearch(ctx, &realAPIClient{client: c.client}, c.defaultModel, c.params, query, opts...)
 }
@@ -77,9 +75,6 @@ func buildWebSearchRequest(model string, params generationParameters, query stri
 		System:    []anthropic.TextBlockParam{{Text: webSearchSystemPrompt}},
 		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(query))},
 		Tools:     []anthropic.ToolUnionParam{{OfWebSearchTool20250305: &tool}},
-		ToolChoice: anthropic.ToolChoiceUnionParam{
-			OfTool: &anthropic.ToolChoiceToolParam{Name: webSearchToolName},
-		},
 	}
 	if err := setTemperatureAndTopP(&request, params.Temperature, params.TopP); err != nil {
 		return anthropic.MessageNewParams{}, goerr.Wrap(err, "failed to set generation parameters")
