@@ -304,7 +304,7 @@ func WithStructuredOutputsDisabled() Option {
 // It requires an API key and can be configured with additional options.
 func New(ctx context.Context, apiKey string, options ...Option) (*Client, error) {
 	client := &Client{
-		defaultModel: "claude-sonnet-4-5-20250929",
+		defaultModel: "claude-sonnet-5-5",
 		apiKey:       apiKey,
 		baseURL:      "", // Default empty, will be set by options
 		params: generationParameters{

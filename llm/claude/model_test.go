@@ -96,6 +96,7 @@ func TestResolveMaxOutputTokens(t *testing.T) {
 	t.Run("claude-opus-4-7", runTest(testCase{model: "claude-opus-4-7", expected: 128000}))
 	t.Run("claude-opus-4-6", runTest(testCase{model: "claude-opus-4-6", expected: 128000}))
 	t.Run("claude-opus-4-5", runTest(testCase{model: "claude-opus-4-5", expected: 64000}))
+	t.Run("claude-sonnet-5-5", runTest(testCase{model: "claude-sonnet-5-5", expected: 128000}))
 	t.Run("claude-sonnet-5", runTest(testCase{model: "claude-sonnet-5", expected: 128000}))
 	t.Run("claude-sonnet-4-6", runTest(testCase{model: "claude-sonnet-4-6", expected: 128000}))
 	t.Run("claude-sonnet-4-5", runTest(testCase{model: "claude-sonnet-4-5", expected: 64000}))

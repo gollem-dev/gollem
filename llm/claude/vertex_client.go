@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	// Default Claude models available via Vertex AI using Anthropic SDK
-	DefaultVertexClaudeModel = "claude-sonnet-4@20250514"
+	// DefaultVertexClaudeModel is the Claude model used by NewWithVertex when
+	// WithVertexModel is not given.
+	DefaultVertexClaudeModel = "claude-sonnet-5-5"
 )
 
 // VertexClient is a client for Claude models via Vertex AI using official Anthropic SDK.

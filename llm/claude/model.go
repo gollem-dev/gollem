@@ -6,7 +6,9 @@ import "strings"
 // Messages API accepts for max_tokens on that model.
 //
 // Source: https://platform.claude.com/docs/en/about-claude/models/overview
-// (retrieved 2026-08-10). Retired models are intentionally absent: requests to
+// (retrieved 2026-08-10; claude-sonnet-5-5 from
+// https://platform.claude.com/docs/en/models/sonnet-5-5/overview, retrieved
+// 2026-12-05). Retired models are intentionally absent: requests to
 // them fail regardless of max_tokens, so carrying a limit for them is pointless.
 var maxOutputTokens = map[string]int64{
 	"claude-fable-5":    128000,
@@ -16,6 +18,7 @@ var maxOutputTokens = map[string]int64{
 	"claude-opus-4-7":   128000,
 	"claude-opus-4-6":   128000,
 	"claude-opus-4-5":   64000,
+	"claude-sonnet-5-5": 128000,
 	"claude-sonnet-5":   128000,
 	"claude-sonnet-4-6": 128000,
 	"claude-sonnet-4-5": 64000,
