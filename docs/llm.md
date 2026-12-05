@@ -185,18 +185,15 @@ client, err := claude.New(ctx, "your-api-key")
 
 ```go
 client, err := claude.New(ctx, apiKey,
-    claude.WithModel("claude-sonnet-4-5-20250929"),
+    claude.WithModel("claude-sonnet-5-5"),
 )
 ```
 
-Available models:
-- `claude-sonnet-4-5-20250929` - Latest Sonnet 4.5 model (default)
-- `claude-opus-4-1-20250805` - Most powerful model, best for complex tasks (August 2025)
-- `claude-sonnet-4-20250514` - Balanced performance and efficiency
-- `claude-3-5-sonnet-20241022` - Previous generation, still widely available
-- `claude-3-5-haiku-20241022` - Fast, cost-effective model
+When `WithModel` is not given, the client uses `claude-sonnet-5-5`. For the list of available model IDs, see the [Anthropic models overview](https://platform.claude.com/docs/en/about-claude/models/overview); for retirement dates, see [Model deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations).
 
-Note: Claude Opus 4.1 and Sonnet 4 are hybrid models offering both instant and extended thinking modes.
+The default model `claude-sonnet-5-5` differs from earlier Sonnet models in the following ways (see the [Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide)):
+- It rejects `temperature`, `top_p` and `top_k` with HTTP 400, so `WithTemperature` and `WithTopP` cause an error with this model. To use them, select a model that accepts them with `WithModel`.
+- It runs adaptive thinking when the request has no `thinking` field. Thinking tokens count toward `max_tokens`.
 
 #### Temperature, Top-P and Max Tokens
 
@@ -231,7 +228,7 @@ client, err := claude.New(ctx, apiKey,
 | `claude.EffortXHigh` | `xhigh` |
 | `claude.EffortMax` | `max` |
 
-When `WithEffort` is not called, gollem does not send `effort`, and the model default applies. The default model, `claude-sonnet-4-5-20250929`, does not support effort, so select a model that supports it with `WithModel`. Which levels a model accepts depends on the model; see the [Anthropic effort documentation](https://platform.claude.com/docs/en/build-with-claude/effort). gollem does not check the level against the model, so the API rejects a level the model does not support. For Vertex AI, use `claude.WithVertexEffort` with the same constants.
+When `WithEffort` is not called, gollem does not send `effort`, and the model default applies. Which levels a model accepts depends on the model; see the [Anthropic effort documentation](https://platform.claude.com/docs/en/build-with-claude/effort). gollem does not check the level against the model, so the API rejects a level the model does not support. For Vertex AI, use `claude.WithVertexEffort` with the same constants.
 
 #### Thinking configuration
 
@@ -252,7 +249,7 @@ client, err := claude.New(ctx, apiKey,
 
 When `WithAdaptiveThinking` is not called, gollem sends no `thinking`, and the model's defaults decide whether the model thinks and whether the thinking text is returned. According to the [Anthropic thinking documentation](https://platform.claude.com/docs/en/build-with-claude/thinking), Claude Opus 4.6 does not think when `thinking` is not sent. Claude Sonnet 5.5 thinks adaptively and returns its thinking blocks with empty text, because its default display is `omitted`. To receive the thinking text of such a model, pass `claude.ThinkingDisplaySummarized`.
 
-gollem does not check the setting against the model. A model that does not accept adaptive thinking rejects the request with HTTP 400: `Generate` returns the error, and `Stream` returns it in `Response.Error`. Claude Opus 4.5, Sonnet 4.5 and Haiku 4.5 reject it, so the default model `claude-sonnet-4-5-20250929` does too. See the Anthropic documentation for the settings each model accepts. To control how much the model thinks, use [`WithEffort`](#effort). For Vertex AI, use `claude.WithVertexAdaptiveThinking` with the same constants.
+gollem does not check the setting against the model. A model that does not accept adaptive thinking rejects the request with HTTP 400: `Generate` returns the error, and `Stream` returns it in `Response.Error`. Claude Opus 4.5, Sonnet 4.5 and Haiku 4.5 reject it. See the Anthropic documentation for the settings each model accepts. To control how much the model thinks, use [`WithEffort`](#effort). For Vertex AI, use `claude.WithVertexAdaptiveThinking` with the same constants.
 
 #### Max tokens
 
@@ -349,15 +346,11 @@ client, err := claude.NewWithVertex(ctx, "us-central1", "your-project-id")
 
 ```go
 client, err := claude.NewWithVertex(ctx, region, projectID,
-    claude.WithVertexModel("claude-sonnet-4@20250514"),
+    claude.WithVertexModel("claude-sonnet-5-5"),
 )
 ```
 
-Available models on Vertex AI:
-- `claude-opus-4-1@20250805` - Most powerful model (if available in your region)
-- `claude-sonnet-4@20250514` - Latest Claude Sonnet model
-- `claude-3-5-sonnet@20241022` - Previous generation Sonnet
-- `claude-3-5-haiku@20241022` - Fast, cost-effective model
+When `WithVertexModel` is not given, the client uses `claude.DefaultVertexClaudeModel` (`claude-sonnet-5-5`), with the same differences from earlier Sonnet models as described in [Model Selection](#model-selection-1) for the Claude API above. For the model IDs available on Vertex AI, see [Claude Models on Google Cloud](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed).
 
 #### Max Tokens
 
@@ -378,7 +371,7 @@ client, err := claude.NewWithVertex(ctx, region, projectID,
 )
 ```
 
-`WithVertexEffort` follows the same rules as `claude.WithEffort` — see [Effort](#effort) above. The default Vertex AI model, `claude-sonnet-4@20250514`, does not support effort, so select a model that supports it with `WithVertexModel`.
+`WithVertexEffort` follows the same rules as `claude.WithEffort` — see [Effort](#effort) above.
 
 #### Thinking configuration
 
@@ -466,6 +459,8 @@ client, err := openai.New(ctx, apiKey,
     openai.WithModel("gpt-4-turbo-preview"),
 )
 ```
+
+When `WithModel` is not given, the client uses `openai.DefaultModel` (`gpt-6.2-sol`). For retirement dates, see the [OpenAI deprecations page](https://developers.openai.com/api/docs/deprecations).
 
 Available models:
 - `o3-pro` - Most powerful reasoning model with extended thinking

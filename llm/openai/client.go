@@ -85,7 +85,7 @@ type Client struct {
 }
 
 const (
-	DefaultModel          = "gpt-5"
+	DefaultModel          = "gpt-6.2-sol"
 	DefaultEmbeddingModel = "text-embedding-3-small"
 )
 

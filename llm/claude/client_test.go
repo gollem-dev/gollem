@@ -926,7 +926,7 @@ func TestNewMaxTokens(t *testing.T) {
 	}
 
 	t.Run("resolves the default model when max tokens is not set", runTest(testCase{
-		expected: 64000, // claude-sonnet-4-5-20250929
+		expected: 128000, // claude-sonnet-5-5
 	}))
 
 	t.Run("resolves the model given by WithModel", runTest(testCase{
@@ -985,7 +985,7 @@ func TestGenerateWithResolvedMaxTokens(t *testing.T) {
 
 	client, err := claude.New(ctx, "test-key", claude.WithBaseURL("http://127.0.0.1:1/"))
 	gt.NoError(t, err).Required()
-	gt.Equal(t, int64(64000), claude.MaxTokensOf(client))
+	gt.Equal(t, int64(128000), claude.MaxTokensOf(client))
 
 	session, err := client.NewSession(ctx)
 	gt.NoError(t, err).Required()
@@ -1014,7 +1014,7 @@ func TestGenerateWithResolvedMaxTokens(t *testing.T) {
 // claudeDefaultModel is the model claude.New falls back to when WithModel is
 // not given. It is written out here instead of being read back from the
 // client, so that changing the default has to be a deliberate edit.
-const claudeDefaultModel = "claude-sonnet-4-5-20250929"
+const claudeDefaultModel = "claude-sonnet-5-5"
 
 var _ gollem.ModelNamer = (*claude.Client)(nil)
 
