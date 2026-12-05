@@ -15,6 +15,15 @@ import (
 type LLMClient interface {
 	NewSession(ctx context.Context, options ...SessionOption) (Session, error)
 	GenerateEmbedding(ctx context.Context, dimension int, input []string) ([][]float64, error)
+	// WebSearch runs one web search with query on the provider's servers and
+	// returns the results and the counts to calculate the cost. It returns
+	// ErrUnsupportedOperation when the provider has no web search that gollem
+	// supports, ErrInvalidParameter before sending when both
+	// WithWebSearchAllowedDomains and WithWebSearchBlockedDomains are given, a
+	// *WebSearchError when the search failed on the provider's side, and
+	// ErrNoWebSearch when the model answered without searching. It does not
+	// retry.
+	WebSearch(ctx context.Context, query string, opts ...WebSearchOption) (*WebSearchResult, error)
 }
 
 // ModelNamer is implemented by an LLMClient that can report the model it

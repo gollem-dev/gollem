@@ -20,7 +20,7 @@ const webSearchSystemPrompt = "Search the web exactly once with the given query.
 const webSearchToolName = "web_search"
 
 // WebSearch runs one web search with Claude's server-side web search tool
-// (web_search_20250305) and implements gollem.WebSearch. It calls the
+// (web_search_20250305). It calls the
 // Messages API once with the client's model, authentication and generation
 // parameters (max tokens, temperature, top-p and effort), the tool limited to
 // one search, and tool_choice set to the tool. A short system prompt from
@@ -33,8 +33,8 @@ func (c *Client) WebSearch(ctx context.Context, query string, opts ...gollem.Web
 	return webSearch(ctx, &realAPIClient{client: c.client}, c.defaultModel, c.params, query, opts...)
 }
 
-// WebSearch runs one web search through Vertex AI and implements
-// gollem.WebSearch. It behaves the same as Client.WebSearch.
+// WebSearch runs one web search through Vertex AI. It behaves the same as
+// Client.WebSearch.
 func (c *VertexClient) WebSearch(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error) {
 	return webSearch(ctx, &realAPIClient{client: c.client}, c.defaultModel, c.params, query, opts...)
 }

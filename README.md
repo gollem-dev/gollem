@@ -131,14 +131,10 @@ result, _ := session.Generate(ctx, []gollem.Input{img, pdf, gollem.Text("Describ
 
 ### Web Search
 
-Search the web on the provider's servers and get the results, the excerpts the model quoted, and the token and search counts for the cost. `gollem.WebSearch` is an optional interface of an LLM client; currently the Claude clients implement it. [Learn more →](docs/llm.md#web-search)
+Search the web on the provider's servers with `LLMClient.WebSearch` and get the results, the excerpts the model quoted, and the token and search counts for the cost. Currently the Claude clients support it; the other clients return `gollem.ErrUnsupportedOperation`. [Learn more →](docs/llm.md#web-search)
 
 ```go
-ws, ok := client.(gollem.WebSearch)
-if !ok {
-	return errors.New("web search is not supported")
-}
-res, err := ws.WebSearch(ctx, "latest Go release", gollem.WithWebSearchAllowedDomains("example.com"))
+res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchAllowedDomains("example.com"))
 if err != nil {
 	return err
 }

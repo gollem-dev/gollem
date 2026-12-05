@@ -287,12 +287,10 @@ Thinking blocks in a history are sent back only to a client with the same model 
 
 #### Web Search
 
-`claude.Client` implements `gollem.WebSearch`, an optional interface that runs one web search with Claude's server-side web search tool (`web_search_20250305`) and returns the results. It is independent of sessions: it does not use or change any conversation history.
+`WebSearch` is a method of `gollem.LLMClient`, like `GenerateEmbedding`. The Claude clients run one web search with Claude's server-side web search tool (`web_search_20250305`) and return the results. It is independent of sessions: it does not use or change any conversation history. The Gemini, OpenAI and Ollama clients return `gollem.ErrUnsupportedOperation`.
 
 ```go
-var ws gollem.WebSearch = client // *claude.Client or *claude.VertexClient
-
-res, err := ws.WebSearch(ctx, "latest Go release",
+res, err := client.WebSearch(ctx, "latest Go release", // client is a *claude.Client or a *claude.VertexClient
     gollem.WithWebSearchAllowedDomains("example.com"), // or gollem.WithWebSearchBlockedDomains(...), not both
 )
 ```
@@ -402,7 +400,7 @@ client, err := claude.NewWithVertex(ctx, region, projectID,
 
 #### Web Search
 
-`claude.VertexClient` also implements `gollem.WebSearch` and works the same way as the Anthropic API client. See [Web Search](#web-search).
+`claude.VertexClient.WebSearch` works the same way as the Anthropic API client. See [Web Search](#web-search).
 
 #### Issuer Scope
 

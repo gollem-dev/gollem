@@ -80,7 +80,7 @@ var (
 	// the requested operation, such as CountToken on Ollama.
 	ErrUnsupportedOperation = errors.New("operation is not supported by the provider")
 
-	// ErrNoWebSearch is returned by WebSearch.WebSearch when the model answered
+	// ErrNoWebSearch is returned by LLMClient.WebSearch when the model answered
 	// without searching the web.
 	ErrNoWebSearch = errors.New("the model answered without searching the web")
 

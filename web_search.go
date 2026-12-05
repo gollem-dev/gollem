@@ -1,31 +1,8 @@
 package gollem
 
-import (
-	"context"
-	"slices"
-)
+import "slices"
 
-// WebSearch is implemented by an LLMClient that can run a web search on the
-// provider's servers: pass a query, get the results and the counts to
-// calculate the cost.
-//
-// It is optional: an LLMClient that does not implement it keeps working, and a
-// caller obtains it with a type assertion. Currently the Claude clients
-// (Anthropic API and Vertex AI) implement it.
-//
-//	if ws, ok := client.(gollem.WebSearch); ok {
-//		res, err := ws.WebSearch(ctx, "query")
-//	}
-type WebSearch interface {
-	// WebSearch runs one web search with query. It returns
-	// ErrInvalidParameter before sending when both WithWebSearchAllowedDomains
-	// and WithWebSearchBlockedDomains are given, a *WebSearchError when the
-	// search failed on the provider's side, and ErrNoWebSearch when the model
-	// answered without searching. It does not retry.
-	WebSearch(ctx context.Context, query string, opts ...WebSearchOption) (*WebSearchResult, error)
-}
-
-// WebSearchError is returned by WebSearch.WebSearch when the search failed on
+// WebSearchError is returned by LLMClient.WebSearch when the search failed on
 // the provider's side. Retrieve it with errors.As.
 type WebSearchError struct {
 	// Code is the provider's error code, unchanged. For Claude it is, for
@@ -39,7 +16,7 @@ func (e *WebSearchError) Error() string {
 	return "web search failed: " + e.Code
 }
 
-// WebSearchResult is the result of WebSearch.WebSearch.
+// WebSearchResult is the result of LLMClient.WebSearch.
 type WebSearchResult struct {
 	// Query is the query the model actually searched with. It can differ from
 	// the query that was passed.
@@ -78,7 +55,7 @@ type SearchResult struct {
 	Excerpts []string
 }
 
-// WebSearchConfig is the configuration of one WebSearch.WebSearch call. This
+// WebSearchConfig is the configuration of one LLMClient.WebSearch call. This
 // is required for only LLM client implementations.
 type WebSearchConfig struct {
 	allowedDomains []string
@@ -107,7 +84,7 @@ func (c *WebSearchConfig) BlockedDomains() []string {
 	return slices.Clone(c.blockedDomains)
 }
 
-// WebSearchOption is an option of WebSearch.WebSearch.
+// WebSearchOption is an option of LLMClient.WebSearch.
 type WebSearchOption func(cfg *WebSearchConfig)
 
 // WithWebSearchAllowedDomains limits the search results to these domains. It

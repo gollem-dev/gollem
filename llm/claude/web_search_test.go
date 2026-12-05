@@ -16,19 +16,14 @@ import (
 
 const webSearchTestModel = "claude-sonnet-5-5"
 
-var (
-	_ gollem.WebSearch = (*claude.Client)(nil)
-	_ gollem.WebSearch = (*claude.VertexClient)(nil)
-)
-
-// webSearchClients are the two clients that implement gollem.WebSearch.
+// webSearchClients are the two Claude clients, which both support web search.
 var webSearchClients = []struct {
 	name string
-	new  func(t *testing.T, baseURL string) gollem.WebSearch
+	new  func(t *testing.T, baseURL string) gollem.LLMClient
 }{
 	{
 		name: "Anthropic API",
-		new: func(t *testing.T, baseURL string) gollem.WebSearch {
+		new: func(t *testing.T, baseURL string) gollem.LLMClient {
 			t.Helper()
 			client, err := claude.New(context.Background(), "test-key",
 				claude.WithBaseURL(baseURL), claude.WithModel(webSearchTestModel))
@@ -38,7 +33,7 @@ var webSearchClients = []struct {
 	},
 	{
 		name: "Vertex AI",
-		new: func(t *testing.T, baseURL string) gollem.WebSearch {
+		new: func(t *testing.T, baseURL string) gollem.LLMClient {
 			t.Helper()
 			anthropicClient := anthropic.NewClient(
 				option.WithAPIKey("test-key"),
