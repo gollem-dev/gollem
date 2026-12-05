@@ -20,6 +20,7 @@ var (
 	SetResponseSchema          = setResponseSchema
 	ToContents                 = toContents
 	NewHistory                 = newHistory
+	WebSearchWithAPIClient     = webSearch
 )
 
 // GetGenerationConfig returns the generationConfig for testing

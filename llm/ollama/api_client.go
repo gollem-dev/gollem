@@ -18,6 +18,8 @@ import (
 const (
 	chatPath  = "/api/chat"
 	embedPath = "/api/embed"
+	// webSearchPath is the web search API. ollama.com serves it.
+	webSearchPath = "/api/web_search"
 
 	// maxErrorBodySize bounds how much of an error response body is read, so a
 	// misbehaving server cannot make the client buffer an unbounded body.
@@ -192,6 +194,21 @@ func (c *apiClient) embed(ctx context.Context, req *embedRequest) (*embedRespons
 	var out embedResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return nil, goerr.Wrap(err, "failed to decode embed response")
+	}
+	return &out, nil
+}
+
+func (c *apiClient) webSearch(ctx context.Context, req *webSearchRequest) (*webSearchResponse, error) {
+	resp, err := c.post(ctx, webSearchPath, req, contentTypeJSON)
+	if err != nil {
+		return nil, err
+	}
+	// Same as chat: a Close failure does not change the decoded result.
+	defer func() { _ = resp.Body.Close() }()
+
+	var out webSearchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, goerr.Wrap(err, "failed to decode web search response")
 	}
 	return &out, nil
 }

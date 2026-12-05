@@ -131,7 +131,7 @@ result, _ := session.Generate(ctx, []gollem.Input{img, pdf, gollem.Text("Describ
 
 ### Web Search
 
-Search the web on the provider's servers with `LLMClient.WebSearch` and get the results, the excerpts the model quoted, and the token and search counts for the cost. Currently the Claude clients support it; the other clients return `gollem.ErrUnsupportedOperation`. [Learn more →](docs/llm.md#web-search)
+Search the web on the provider's servers with `LLMClient.WebSearch` and get the results, the excerpts the model quoted, and the token and search counts for the cost. Every built-in client supports it: Claude (Anthropic API and Vertex AI), OpenAI, Gemini and Ollama. The fields each provider fills differ; see the docs. [Learn more →](docs/llm.md#web-search)
 
 ```go
 res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchAllowedDomains("example.com"))
