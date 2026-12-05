@@ -23,12 +23,16 @@ type claudePartMeta struct {
 	// It is a string rather than json.RawMessage: encoding/json rewrites the
 	// bytes of an embedded RawMessage (HTML escaping), a string survives.
 	Input string `json:"input,omitempty"`
+	// Block is the JSON of a web_search server_tool_use or
+	// web_search_tool_result block, kept so that the block is sent back
+	// unchanged. It is a string for the same reason as Input.
+	Block string `json:"block,omitempty"`
 }
 
 // marshalClaudePartMeta marshals claudePartMeta to JSON for MessageContent.Provider.Data.
 // Returns nil if no metadata needs to be stored.
 func marshalClaudePartMeta(m claudePartMeta) (json.RawMessage, error) {
-	if !m.Redacted && m.Signature == "" && m.Input == "" {
+	if !m.Redacted && m.Signature == "" && m.Input == "" && m.Block == "" {
 		return nil, nil
 	}
 	data, err := json.Marshal(m)
@@ -337,6 +341,11 @@ func convertClaudeContentBlock(block anthropic.ContentBlockParamUnion, toolNames
 		return mc, nil
 	}
 
+	// Handle web search blocks
+	if block.OfServerToolUse != nil || block.OfWebSearchToolResult != nil {
+		return webSearchBlockContent(block, issuer)
+	}
+
 	// Handle tool result blocks
 	if block.OfToolResult != nil {
 		// Extract text content from tool result
@@ -559,6 +568,11 @@ func convertContentToClaude(content gollem.MessageContent, messageRole gollem.Me
 		}
 
 		return anthropic.NewToolResultBlock(toolResp.ToolCallID, contentStr, toolResp.IsError), nil
+
+	case gollem.MessageContentTypeWebSearchCall, gollem.MessageContentTypeWebSearchResult:
+		// FilterProviderData has already removed web search content issued by
+		// anyone else, so the remaining content was issued by this client.
+		return webSearchBlockParam(content)
 
 	default:
 		return anthropic.ContentBlockParamUnion{}, goerr.Wrap(convert.ErrUnsupportedContentType, "unsupported content type for Claude", goerr.Value("type", content.Type))

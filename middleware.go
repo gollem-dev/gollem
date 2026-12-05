@@ -46,7 +46,16 @@ type ContentResponse struct {
 	OtherBlockTypes []string
 	// Refusal is the details of a refusal or a block. See Response.Refusal.
 	Refusal *Refusal
-	Error   error // Error if any occurred
+	// WebSearches is each web search the provider ran. See
+	// Response.WebSearches.
+	WebSearches []WebSearchCall
+	// WebSearchCitations is each passage that cites a web search result. See
+	// Response.WebSearchCitations.
+	WebSearchCitations []WebSearchCitation
+	// WebSearchRequests is the number of web searches billed. See
+	// Response.WebSearchRequests.
+	WebSearchRequests int
+	Error             error // Error if any occurred
 }
 
 // ToolMiddleware is a function that wraps a ToolHandler to add behavior.

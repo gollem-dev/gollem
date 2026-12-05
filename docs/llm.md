@@ -285,6 +285,46 @@ client, err := claude.New(ctx, apiKey,
 
 Thinking blocks in a history are sent back only to a client with the same model and the same scope. The scope is empty by default. Set a different scope for each Anthropic account, because the API rejects a signature created with another account. See [Provider-bound data](history.md#provider-bound-data).
 
+#### Web Search
+
+Claude can search the web on Anthropic's servers during a `Generate` or `Stream` call. Enable it for the session:
+
+```go
+session, err := client.NewSession(ctx,
+    gollem.WithSessionWebSearch(gollem.WebSearch{
+        AllowedDomains: []string{"example.com"}, // or BlockedDomains, not both
+        MaxUses:        3,                       // 0 uses the provider's default
+    }),
+)
+
+resp, err := session.Generate(ctx, []gollem.Input{gollem.Text("What changed in the latest Go release?")})
+for _, s := range resp.WebSearches {
+    fmt.Println(s.Query, s.ErrorCode)
+    for _, r := range s.Results {
+        fmt.Println(r.URL, r.Title, r.PageAge)
+    }
+}
+for _, c := range resp.WebSearchCitations {
+    fmt.Println(c.URL, c.Title, c.CitedText)
+}
+fmt.Println("billed searches:", resp.WebSearchRequests)
+```
+
+- `Response.WebSearches` holds each search: the query, the results (URL, title and the page age as the provider wrote it), and the provider's error code when the search failed (`too_many_requests`, `invalid_input`, `max_uses_exceeded`, `query_too_long` or `unavailable`). The page content Claude read is encrypted and is not exposed.
+- `Response.WebSearchCitations` holds each passage of the text that cites a search result: the URL, the title and the cited text. Citations of other types are not included.
+- `Response.WebSearchRequests` is the number of searches Anthropic billed for the call. Searches are billed separately from tokens.
+- In `Stream`, a search is set on the response for the event that carried its results, a citation on the response for the event that carried it, and `WebSearchRequests` on the response that carries `FinishReason`.
+
+When a search takes long, the API can stop with `FinishReason` `pause_turn`. Call `Generate` (or `Stream`) again on the same session, with no input, to let Claude continue the turn.
+
+The search blocks are kept in the history, and are sent back only to a client with the same model and the same issuer scope, like thinking blocks (see [Provider-bound data](history.md#provider-bound-data)). The history content holds the query, the results without page content, and the error code.
+
+`NewSession` returns `gollem.ErrInvalidParameter` when both `AllowedDomains` and `BlockedDomains` are set or `MaxUses` is negative. The search tool is sent after the function tools. It is a session option, not a per-call option, because Claude binds thinking blocks to the tool list they were generated with.
+
+Do not use web search together with a response schema: Claude does not allow citations together with structured outputs. `gollem.WithToolCallsDisabled` also stops searching for that call, because it is sent as `tool_choice` "none" and the search tool is part of the tool list.
+
+The Vertex AI client (`claude.NewWithVertex`) behaves the same way. The other providers return `gollem.ErrUnsupportedWebSearch` from `NewSession` when web search is enabled.
+
 ### Environment Variables
 
 - `ANTHROPIC_API_KEY` - Anthropic API key
@@ -371,6 +411,10 @@ client, err := claude.NewWithVertex(ctx, region, projectID,
 ```
 
 `WithVertexStructuredOutputsDisabled` behaves the same as `claude.WithStructuredOutputsDisabled` — see [Structured Outputs](#structured-outputs) above.
+
+#### Web Search
+
+`gollem.WithSessionWebSearch` works the same way as with the Anthropic API client. See [Web Search](#web-search).
 
 #### Issuer Scope
 

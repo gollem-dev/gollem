@@ -2,6 +2,7 @@ package gollem_test
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/gollem-dev/gollem"
@@ -217,4 +218,87 @@ func TestFilterProviderData(t *testing.T) {
 		gt.A(t, removed[0].Contents).Length(1)
 		gt.Equal(t, gollem.MessageContentTypeText, removed[0].Contents[0].Type)
 	})
+}
+
+func TestWebSearchContent(t *testing.T) {
+	t.Run("call", func(t *testing.T) {
+		mc, err := gollem.NewWebSearchCallContent("srvtoolu_1", "go release")
+		gt.NoError(t, err).Required()
+		gt.Equal(t, gollem.MessageContentTypeWebSearchCall, mc.Type)
+		got, err := mc.GetWebSearchCallContent()
+		gt.NoError(t, err).Required()
+		gt.Equal(t, gollem.WebSearchCallContent{ID: "srvtoolu_1", Query: "go release"}, *got)
+		_, err = mc.GetWebSearchResultContent()
+		gt.True(t, errors.Is(err, gollem.ErrInvalidHistoryData))
+	})
+
+	t.Run("result", func(t *testing.T) {
+		results := []gollem.WebSearchResult{{URL: "https://example.com/", Title: "Example", PageAge: "April 30, 2025"}}
+		mc, err := gollem.NewWebSearchResultContent("srvtoolu_1", results, "")
+		gt.NoError(t, err).Required()
+		gt.Equal(t, gollem.MessageContentTypeWebSearchResult, mc.Type)
+		got, err := mc.GetWebSearchResultContent()
+		gt.NoError(t, err).Required()
+		gt.Equal(t, gollem.WebSearchResultContent{CallID: "srvtoolu_1", Results: results}, *got)
+	})
+
+	t.Run("failed search", func(t *testing.T) {
+		mc, err := gollem.NewWebSearchResultContent("srvtoolu_1", nil, "unavailable")
+		gt.NoError(t, err).Required()
+		got, err := mc.GetWebSearchResultContent()
+		gt.NoError(t, err).Required()
+		gt.Equal(t, gollem.WebSearchResultContent{CallID: "srvtoolu_1", ErrorCode: "unavailable"}, *got)
+	})
+}
+
+func TestWebSearchHistoryFiltered(t *testing.T) {
+	dest := gollem.Issuer{Provider: gollem.LLMTypeClaude, Model: "claude-test", Scope: "a"}
+
+	webSearchContents := func(t *testing.T) []gollem.MessageContent {
+		call, err := gollem.NewWebSearchCallContent("srvtoolu_1", "q")
+		gt.NoError(t, err).Required()
+		result, err := gollem.NewWebSearchResultContent("srvtoolu_1", nil, "unavailable")
+		gt.NoError(t, err).Required()
+		return []gollem.MessageContent{call, result}
+	}
+	text := func(t *testing.T) gollem.MessageContent {
+		mc, err := gollem.NewTextContent("answer")
+		return mustContent(t, mc, err)
+	}
+
+	t.Run("issued by dest is kept with its data", func(t *testing.T) {
+		var contents []gollem.MessageContent
+		for _, c := range webSearchContents(t) {
+			contents = append(contents, withProvider(c, dest, `{"block":"{}"}`))
+		}
+		in := []gollem.Message{{Role: gollem.RoleAssistant, Contents: contents}}
+		out := gollem.FilterProviderData(in, dest)
+		gt.A(t, out).Length(1).Required()
+		gt.A(t, out[0].Contents).Length(2).Required()
+		for _, c := range out[0].Contents {
+			gt.NotNil(t, c.Provider)
+			gt.Equal(t, `{"block":"{}"}`, string(c.Provider.Data))
+		}
+	})
+
+	runDrop := func(issuer *gollem.Issuer) func(t *testing.T) {
+		return func(t *testing.T) {
+			contents := []gollem.MessageContent{text(t)}
+			for _, c := range webSearchContents(t) {
+				if issuer != nil {
+					c = withProvider(c, *issuer, `{"block":"{}"}`)
+				}
+				contents = append(contents, c)
+			}
+			in := []gollem.Message{{Role: gollem.RoleAssistant, Contents: contents}}
+			out := gollem.FilterProviderData(in, dest)
+			gt.A(t, out).Length(1).Required()
+			// Only the text is left.
+			gt.A(t, out[0].Contents).Length(1).Required()
+			gt.Equal(t, gollem.MessageContentTypeText, out[0].Contents[0].Type)
+		}
+	}
+
+	t.Run("another issuer is removed", runDrop(&gollem.Issuer{Provider: gollem.LLMTypeClaude, Model: "claude-other", Scope: "a"}))
+	t.Run("no issuer is removed", runDrop(nil))
 }

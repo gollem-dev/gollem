@@ -92,8 +92,60 @@ type Response struct {
 	// on the response for the event that carried it.
 	Refusal *Refusal
 
+	// WebSearches holds each web search that the provider ran on its own
+	// servers during this call, in the order received. Set only when web
+	// search is enabled with WithSessionWebSearch. In streaming, a search is
+	// set on the response for the event that carried its results.
+	WebSearches []WebSearchCall
+	// WebSearchCitations holds each passage of the generated text that cites a
+	// web search result, in the order received. In streaming, a citation is set
+	// on the response for the event that carried it.
+	WebSearchCitations []WebSearchCitation
+	// WebSearchRequests is the number of web searches the provider billed for
+	// this call. Web searches are billed separately from tokens. In streaming,
+	// it is set on the response that carries FinishReason.
+	WebSearchRequests int
+
 	// Error is an error that occurred during the generation for streaming response.
 	Error error
+}
+
+// WebSearchCall is one web search that the provider ran on its own servers.
+type WebSearchCall struct {
+	// ID is the provider's identifier of the search.
+	ID string
+	// Query is the search query the model wrote.
+	Query string
+	// Results is the search results, in the order the provider returned them.
+	// Empty when the search failed.
+	Results []WebSearchResult
+	// ErrorCode is the provider's error code, unchanged, when the search
+	// failed. For Claude it is one of "too_many_requests", "invalid_input",
+	// "max_uses_exceeded", "query_too_long" and "unavailable". Empty when the
+	// search succeeded.
+	ErrorCode string
+}
+
+// WebSearchResult is one result of a web search. The page content the
+// provider read is not included: Claude returns it encrypted, and it is kept
+// only in the session history.
+type WebSearchResult struct {
+	URL   string `json:"url"`
+	Title string `json:"title,omitempty"`
+	// PageAge is how recent the page is, as the provider wrote it (e.g.
+	// "April 30, 2025"). Empty when the provider gave none.
+	PageAge string `json:"page_age,omitempty"`
+}
+
+// WebSearchCitation is a passage of the generated text that cites a web
+// search result.
+type WebSearchCitation struct {
+	// URL is the URL of the cited page.
+	URL string
+	// Title is the title of the cited page.
+	Title string
+	// CitedText is the cited text of the page.
+	CitedText string
 }
 
 // Refusal is the details a provider reported for a refusal or a block. The

@@ -704,6 +704,22 @@ func TestApplyPromptCacheBreakpoints(t *testing.T) {
 		gt.Equal(t, anthropic.CacheControlEphemeralTTL(""), origMsg.Content[0].OfText.CacheControl.TTL)
 	})
 
+	t.Run("marks the web search tool when it is last", func(t *testing.T) {
+		webSearch := anthropic.WebSearchTool20250305Param{}
+		req := anthropic.MessageNewParams{
+			Tools: []anthropic.ToolUnionParam{
+				anthropic.ToolUnionParamOfTool(anthropic.ToolInputSchemaParam{}, "t1"),
+				{OfWebSearchTool20250305: &webSearch},
+			},
+		}
+		claude.ApplyPromptCacheBreakpoints(&req)
+
+		gt.Equal(t, anthropic.CacheControlEphemeralTTL(""), req.Tools[0].OfTool.CacheControl.TTL)
+		gt.Equal(t, ttl5m, req.Tools[1].OfWebSearchTool20250305.CacheControl.TTL)
+		// The original value is untouched.
+		gt.Equal(t, anthropic.CacheControlEphemeralTTL(""), webSearch.CacheControl.TTL)
+	})
+
 	t.Run("unknown tail variant is skipped", func(t *testing.T) {
 		req := anthropic.MessageNewParams{
 			Messages: []anthropic.MessageParam{

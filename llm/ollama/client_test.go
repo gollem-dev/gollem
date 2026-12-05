@@ -1267,3 +1267,11 @@ func TestIntegration(t *testing.T) {
 		gt.True(t, goerr.HasTag(err, gollem.ErrTagTokenExceeded))
 	})
 }
+
+func TestWebSearchUnsupported(t *testing.T) {
+	ctx := context.Background()
+	client, err := ollama.New(ctx, "test-model")
+	gt.NoError(t, err).Required()
+	_, err = client.NewSession(ctx, gollem.WithSessionWebSearch(gollem.WebSearch{}))
+	gt.True(t, errors.Is(err, gollem.ErrUnsupportedWebSearch))
+}

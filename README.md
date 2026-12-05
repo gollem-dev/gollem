@@ -129,6 +129,19 @@ pdf, _ := gollem.NewPDFFromReader(file)
 result, _ := session.Generate(ctx, []gollem.Input{img, pdf, gollem.Text("Describe these.")})
 ```
 
+### Web Search
+
+Let Claude search the web on the provider's servers and get the queries, results, citations and billed search count. [Learn more →](docs/llm.md#web-search)
+
+```go
+session, _ := client.NewSession(ctx, gollem.WithSessionWebSearch(gollem.WebSearch{MaxUses: 3}))
+resp, _ := session.Generate(ctx, []gollem.Input{gollem.Text("What changed in the latest Go release?")})
+
+for _, c := range resp.WebSearchCitations {
+	fmt.Println(c.URL, c.CitedText)
+}
+```
+
 ### Structured Output
 
 Constrain LLM responses to a JSON Schema. [Learn more →](docs/schema.md)

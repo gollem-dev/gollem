@@ -58,8 +58,10 @@ func (c *generateConfig) ToolCallsDisabled() bool {
 //
 // Providers receive it as tool_choice "none" (Claude, OpenAI) or the function
 // calling mode NONE (Gemini). Ollama has no equivalent parameter, so the
-// Ollama client omits the tool definitions for that call instead. It has no
-// effect when the session has no tools.
+// Ollama client omits the tool definitions for that call instead. For Claude,
+// tool_choice "none" also stops the web search enabled with
+// WithSessionWebSearch, because the search tool is part of the tool list. It
+// has no effect when the session has neither tools nor web search.
 func WithToolCallsDisabled() GenerateOption {
 	return func(cfg *generateConfig) {
 		cfg.toolCallsDisabled = true

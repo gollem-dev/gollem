@@ -218,6 +218,9 @@ func (c *VertexClient) Model() string { return c.defaultModel }
 // NewSession creates a new session for Claude via Vertex AI using Anthropic SDK.
 func (c *VertexClient) NewSession(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error) {
 	cfg := gollem.NewSessionConfig(options...)
+	if err := validateWebSearch(cfg); err != nil {
+		return nil, err
+	}
 	issuer := gollem.Issuer{Provider: gollem.LLMTypeClaude, Model: c.defaultModel, Scope: c.issuerScope}
 
 	var messages []anthropic.MessageParam
@@ -307,6 +310,14 @@ func (s *VertexAnthropicSession) Generate(ctx context.Context, input []gollem.In
 	// captured in earlier trace spans.
 	traceData = buildClaudeTraceData(resp, s.defaultModel, s.cfg.SystemPrompt(), messages)
 
+	// A response that cannot be read is returned as an error and is not added
+	// to the history, as the Claude API client does.
+	processedResp := processResponseWithContentType(ctx, resp, needsJSONExtraction(s.cfg, opts...))
+	if processedResp.Error != nil {
+		llmErr = processedResp.Error
+		return nil, processedResp.Error
+	}
+
 	// Only update session history after successful API call
 	s.messages = append(s.messages, messages...)
 
@@ -316,7 +327,7 @@ func (s *VertexAnthropicSession) Generate(ctx context.Context, input []gollem.In
 		s.messages = append(s.messages, respParam)
 	}
 
-	return processResponseWithContentType(ctx, resp, needsJSONExtraction(s.cfg, opts...)), nil
+	return processedResp, nil
 }
 
 // Stream processes the input and generates a response stream with optional per-call overrides.
@@ -383,6 +394,7 @@ func (s *VertexAnthropicSession) CountToken(ctx context.Context, input ...gollem
 			tools = append(tools, convertTool(tool))
 		}
 	}
+	tools = withWebSearchTool(tools, s.cfg)
 
 	// Use the shared helper function with a wrapper for the Vertex client
 	apiClient := &realAPIClient{client: s.client}

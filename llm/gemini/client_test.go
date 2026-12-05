@@ -2832,3 +2832,9 @@ func TestToolCallsDisabled(t *testing.T) {
 		})
 	}
 }
+
+func TestWebSearchUnsupported(t *testing.T) {
+	client := gemini.NewClientWithOptions()
+	_, err := client.NewSession(context.Background(), gollem.WithSessionWebSearch(gollem.WebSearch{}))
+	gt.True(t, errors.Is(err, gollem.ErrUnsupportedWebSearch))
+}
