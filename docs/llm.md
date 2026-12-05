@@ -136,6 +136,19 @@ client, err := gemini.New(ctx, projectID, location,
 )
 ```
 
+#### Web Search (Gemini)
+
+`gemini.Client.WebSearch` uses Grounding with Google Search. It calls `GenerateContent` once with the client's model and generation config and the `google_search` tool.
+
+```go
+res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchBlockedDomains("example.org"))
+```
+
+- Gemini cannot require the search or limit it to one query, so the request relies on an instruction and the model may run several queries. `Query` is the first one, and `WebSearchRequests` is the number of queries. Gemini 3 and later bill per query; Gemini 2.5 and earlier bill once per grounded prompt, so count 1 for those models.
+- `Results` are the web grounding chunks. Their URLs are the redirect URLs Google returns. `Excerpts` and `PageAge` are empty: the API returns no page text or page age.
+- `WithWebSearchBlockedDomains` is sent as `excludeDomains`. `WithWebSearchAllowedDomains` returns `gollem.ErrUnsupportedOperation`.
+- `ErrNoWebSearch` is returned when the response has no grounding queries. Gemini reports no per-search error code, so `*gollem.WebSearchError` is not returned.
+
 #### Issuer Scope
 
 ```go
@@ -285,6 +298,32 @@ client, err := claude.New(ctx, apiKey,
 
 Thinking blocks in a history are sent back only to a client with the same model and the same scope. The scope is empty by default. Set a different scope for each Anthropic account, because the API rejects a signature created with another account. See [Provider-bound data](history.md#provider-bound-data).
 
+#### Web Search
+
+`WebSearch` is a method of `gollem.LLMClient`, like `GenerateEmbedding`. The Claude clients run one web search with Claude's server-side web search tool (`web_search_20250305`) and return the results. It is independent of sessions: it does not use or change any conversation history. The other clients implement it too; see [Web Search (Gemini)](#web-search-gemini), [Web Search (OpenAI)](#web-search-openai) and [Web Search (Ollama)](#web-search-ollama).
+
+```go
+res, err := client.WebSearch(ctx, "latest Go release", // client is a *claude.Client or a *claude.VertexClient
+    gollem.WithWebSearchAllowedDomains("example.com"), // or gollem.WithWebSearchBlockedDomains(...), not both
+)
+```
+
+`WebSearch` calls the Messages API once, with the client's model, authentication, max tokens, temperature, top-p and effort. The web search tool is limited to one search (`max_uses` 1). `tool_choice` is not sent, because current models reject `tool_choice` of type `tool` or `any`; instead, the request carries a short system prompt from gollem that asks Claude to search once and quote the relevant passages of each result. When Claude answers without searching, `WebSearch` returns `gollem.ErrNoWebSearch`. The client's system prompt and thinking configuration are not used. No response schema is sent, because Claude does not allow citations together with structured outputs.
+
+`gollem.WebSearchResult` holds:
+
+- `Query`: the query Claude actually searched with. It can differ from the query you passed.
+- `Results`: each result's `URL`, `Title`, `PageAge` (as the provider wrote it, e.g. "April 30, 2025") and `Excerpts`. The excerpts are the `cited_text` of the answer's `web_search_result_location` citations for that URL, in the order cited, without duplicates. The page content (`encrypted_content`) is not exposed.
+- The cost breakdown: `InputToken` (including cache reads and writes), `OutputToken`, `CacheCreationInputToken`, `CacheReadInputToken`, and `WebSearchRequests`, the number of searches Anthropic billed (`usage.server_tool_use.web_search_requests`). Searches are billed separately from tokens, so both are needed to calculate the cost.
+
+Errors:
+
+- `gollem.ErrInvalidParameter` when both `WithWebSearchAllowedDomains` and `WithWebSearchBlockedDomains` are given. Nothing is sent.
+- `*gollem.WebSearchError` when the search failed on Anthropic's side. `Code` holds the provider's code unchanged, such as `too_many_requests`, `unavailable`, `invalid_input` or `query_too_long`. Retrieve it with `errors.As`.
+- `gollem.ErrNoWebSearch` when Claude answered without searching.
+
+`WebSearch` does not retry; the caller decides whether to.
+
 ### Environment Variables
 
 - `ANTHROPIC_API_KEY` - Anthropic API key
@@ -371,6 +410,10 @@ client, err := claude.NewWithVertex(ctx, region, projectID,
 ```
 
 `WithVertexStructuredOutputsDisabled` behaves the same as `claude.WithStructuredOutputsDisabled` — see [Structured Outputs](#structured-outputs) above.
+
+#### Web Search
+
+`claude.VertexClient.WebSearch` works the same way as the Anthropic API client. See [Web Search](#web-search).
 
 #### Issuer Scope
 
@@ -503,6 +546,19 @@ client, err := openai.New(ctx, apiKey,
 )
 ```
 
+#### Web Search (OpenAI)
+
+`openai.Client.WebSearch` uses the Responses API `web_search` tool, whether or not the client is configured with `WithResponsesAPI`. It calls the API once with the client's model, max tokens, temperature, top-p and reasoning effort, the tool required with `tool_choice`, `max_tool_calls` 1, and the search sources included.
+
+```go
+res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchAllowedDomains("example.com"))
+```
+
+- `Query` is the query of the `web_search_call`. `WebSearchRequests` is the number of `web_search_call` items with a search action, the unit OpenAI bills.
+- `Results` are the sources the search consulted, then any other URL the answer cited. Titles come from the `url_citation` annotations, so a source the answer did not cite has no title. `Excerpts` and `PageAge` are empty: the API returns no page text or page age.
+- Domain options are sent as `filters.allowed_domains` / `filters.blocked_domains`.
+- A `web_search_call` with status `failed` returns `*gollem.WebSearchError` with `Code` "failed"; the API gives no more detailed code.
+
 #### Issuer Scope
 
 ```go
@@ -606,6 +662,22 @@ client, err := ollama.New(ctx, "qwen3:8b",
     ollama.WithEmbeddingModel("nomic-embed-text"), // required for GenerateEmbedding
 )
 ```
+
+#### Web Search (Ollama)
+
+`ollama.Client.WebSearch` calls Ollama's web search API (`POST /api/web_search`) on the client's base URL with the client's API key. The API is served by ollama.com and needs an API key of an Ollama account; a local Ollama server does not serve it.
+
+```go
+client, err := ollama.New(ctx, model,
+    ollama.WithBaseURL("https://ollama.com"),
+    ollama.WithAPIKey(apiKey),
+)
+res, err := client.WebSearch(ctx, "latest Go release")
+```
+
+- The API searches without a model: `Query` is the query you passed, the token counts are 0, and `WebSearchRequests` is 1.
+- Each result's `Excerpts` holds the content snippet the API returned. `PageAge` is empty.
+- Domain options return `gollem.ErrUnsupportedOperation`: the API has no domain filter.
 
 #### Issuer Scope
 

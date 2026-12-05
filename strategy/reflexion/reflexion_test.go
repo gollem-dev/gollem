@@ -25,6 +25,10 @@ func (m *mockLLMClient) GenerateEmbedding(ctx context.Context, dimension int, in
 	return nil, nil
 }
 
+func (m *mockLLMClient) WebSearch(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error) {
+	return nil, nil
+}
+
 // mockSession is a mock implementation of gollem.Session for testing
 type mockSession struct {
 	generateCount int

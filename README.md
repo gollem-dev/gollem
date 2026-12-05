@@ -129,6 +129,21 @@ pdf, _ := gollem.NewPDFFromReader(file)
 result, _ := session.Generate(ctx, []gollem.Input{img, pdf, gollem.Text("Describe these.")})
 ```
 
+### Web Search
+
+Search the web on the provider's servers with `LLMClient.WebSearch` and get the results, the excerpts the model quoted, and the token and search counts for the cost. Every built-in client supports it: Claude (Anthropic API and Vertex AI), OpenAI, Gemini and Ollama. The fields each provider fills differ; see the docs. [Learn more →](docs/llm.md#web-search)
+
+```go
+res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchAllowedDomains("example.com"))
+if err != nil {
+	return err
+}
+for _, r := range res.Results {
+	fmt.Println(r.URL, r.Title, r.PageAge, r.Excerpts)
+}
+fmt.Println("billed searches:", res.WebSearchRequests, "tokens:", res.InputToken, res.OutputToken)
+```
+
 ### Structured Output
 
 Constrain LLM responses to a JSON Schema. [Learn more →](docs/schema.md)

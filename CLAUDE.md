@@ -84,6 +84,7 @@ zenv -p debug go test -v ./strategy/planexec/ -run TestName
 type LLMClient interface {
     NewSession(ctx context.Context, options ...SessionOption) (Session, error)
     GenerateEmbedding(ctx context.Context, dimension int, input []string) ([][]float64, error)
+    WebSearch(ctx context.Context, query string, opts ...WebSearchOption) (*WebSearchResult, error)
 }
 
 type Session interface {

@@ -80,6 +80,10 @@ var (
 	// the requested operation, such as CountToken on Ollama.
 	ErrUnsupportedOperation = errors.New("operation is not supported by the provider")
 
+	// ErrNoWebSearch is returned by LLMClient.WebSearch when the model answered
+	// without searching the web.
+	ErrNoWebSearch = errors.New("the model answered without searching the web")
+
 	// ErrTagTokenExceeded is a tag for errors caused by token limit exceeded
 	ErrTagTokenExceeded = goerr.NewTag("token_exceeded")
 )

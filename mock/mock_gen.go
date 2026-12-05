@@ -21,6 +21,9 @@ import (
 //			NewSessionFunc: func(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error) {
 //				panic("mock out the NewSession method")
 //			},
+//			WebSearchFunc: func(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error) {
+//				panic("mock out the WebSearch method")
+//			},
 //		}
 //
 //		// use mockedLLMClient in code that requires gollem.LLMClient
@@ -33,6 +36,9 @@ type LLMClientMock struct {
 
 	// NewSessionFunc mocks the NewSession method.
 	NewSessionFunc func(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error)
+
+	// WebSearchFunc mocks the WebSearch method.
+	WebSearchFunc func(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error)
 
 	// calls tracks calls to the methods.
 	calls struct {
@@ -52,9 +58,19 @@ type LLMClientMock struct {
 			// Options is the options argument value.
 			Options []gollem.SessionOption
 		}
+		// WebSearch holds details about calls to the WebSearch method.
+		WebSearch []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Query is the query argument value.
+			Query string
+			// Opts is the opts argument value.
+			Opts []gollem.WebSearchOption
+		}
 	}
 	lockGenerateEmbedding sync.RWMutex
 	lockNewSession        sync.RWMutex
+	lockWebSearch         sync.RWMutex
 }
 
 // GenerateEmbedding calls GenerateEmbeddingFunc.
@@ -141,6 +157,50 @@ func (mock *LLMClientMock) NewSessionCalls() []struct {
 	return calls
 }
 
+// WebSearch calls WebSearchFunc.
+func (mock *LLMClientMock) WebSearch(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Query string
+		Opts  []gollem.WebSearchOption
+	}{
+		Ctx:   ctx,
+		Query: query,
+		Opts:  opts,
+	}
+	mock.lockWebSearch.Lock()
+	mock.calls.WebSearch = append(mock.calls.WebSearch, callInfo)
+	mock.lockWebSearch.Unlock()
+	if mock.WebSearchFunc == nil {
+		var (
+			webSearchResultOut *gollem.WebSearchResult
+			errOut             error
+		)
+		return webSearchResultOut, errOut
+	}
+	return mock.WebSearchFunc(ctx, query, opts...)
+}
+
+// WebSearchCalls gets all the calls that were made to WebSearch.
+// Check the length with:
+//
+//	len(mockedLLMClient.WebSearchCalls())
+func (mock *LLMClientMock) WebSearchCalls() []struct {
+	Ctx   context.Context
+	Query string
+	Opts  []gollem.WebSearchOption
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Query string
+		Opts  []gollem.WebSearchOption
+	}
+	mock.lockWebSearch.RLock()
+	calls = mock.calls.WebSearch
+	mock.lockWebSearch.RUnlock()
+	return calls
+}
+
 // SessionMock is a mock implementation of gollem.Session.
 //
 //	func TestSomethingThatUsesSession(t *testing.T) {
@@ -156,11 +216,11 @@ func (mock *LLMClientMock) NewSessionCalls() []struct {
 //			GenerateFunc: func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (*gollem.Response, error) {
 //				panic("mock out the Generate method")
 //			},
-//			StreamFunc: func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error) {
-//				panic("mock out the Stream method")
-//			},
 //			HistoryFunc: func() (*gollem.History, error) {
 //				panic("mock out the History method")
+//			},
+//			StreamFunc: func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error) {
+//				panic("mock out the Stream method")
 //			},
 //		}
 //
@@ -178,11 +238,11 @@ type SessionMock struct {
 	// GenerateFunc mocks the Generate method.
 	GenerateFunc func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (*gollem.Response, error)
 
-	// StreamFunc mocks the Stream method.
-	StreamFunc func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error)
-
 	// HistoryFunc mocks the History method.
 	HistoryFunc func() (*gollem.History, error)
+
+	// StreamFunc mocks the Stream method.
+	StreamFunc func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error)
 
 	// calls tracks calls to the methods.
 	calls struct {
@@ -207,6 +267,9 @@ type SessionMock struct {
 			// Opts is the opts argument value.
 			Opts []gollem.GenerateOption
 		}
+		// History holds details about calls to the History method.
+		History []struct {
+		}
 		// Stream holds details about calls to the Stream method.
 		Stream []struct {
 			// Ctx is the ctx argument value.
@@ -216,15 +279,12 @@ type SessionMock struct {
 			// Opts is the opts argument value.
 			Opts []gollem.GenerateOption
 		}
-		// History holds details about calls to the History method.
-		History []struct {
-		}
 	}
 	lockAppendHistory sync.RWMutex
 	lockCountToken    sync.RWMutex
 	lockGenerate      sync.RWMutex
-	lockStream        sync.RWMutex
 	lockHistory       sync.RWMutex
+	lockStream        sync.RWMutex
 }
 
 // AppendHistory calls AppendHistoryFunc.
@@ -346,6 +406,37 @@ func (mock *SessionMock) GenerateCalls() []struct {
 	return calls
 }
 
+// History calls HistoryFunc.
+func (mock *SessionMock) History() (*gollem.History, error) {
+	callInfo := struct {
+	}{}
+	mock.lockHistory.Lock()
+	mock.calls.History = append(mock.calls.History, callInfo)
+	mock.lockHistory.Unlock()
+	if mock.HistoryFunc == nil {
+		var (
+			historyOut *gollem.History
+			errOut     error
+		)
+		return historyOut, errOut
+	}
+	return mock.HistoryFunc()
+}
+
+// HistoryCalls gets all the calls that were made to History.
+// Check the length with:
+//
+//	len(mockedSession.HistoryCalls())
+func (mock *SessionMock) HistoryCalls() []struct {
+} {
+	var calls []struct {
+	}
+	mock.lockHistory.RLock()
+	calls = mock.calls.History
+	mock.lockHistory.RUnlock()
+	return calls
+}
+
 // Stream calls StreamFunc.
 func (mock *SessionMock) Stream(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error) {
 	callInfo := struct {
@@ -387,37 +478,6 @@ func (mock *SessionMock) StreamCalls() []struct {
 	mock.lockStream.RLock()
 	calls = mock.calls.Stream
 	mock.lockStream.RUnlock()
-	return calls
-}
-
-// History calls HistoryFunc.
-func (mock *SessionMock) History() (*gollem.History, error) {
-	callInfo := struct {
-	}{}
-	mock.lockHistory.Lock()
-	mock.calls.History = append(mock.calls.History, callInfo)
-	mock.lockHistory.Unlock()
-	if mock.HistoryFunc == nil {
-		var (
-			historyOut *gollem.History
-			errOut     error
-		)
-		return historyOut, errOut
-	}
-	return mock.HistoryFunc()
-}
-
-// HistoryCalls gets all the calls that were made to History.
-// Check the length with:
-//
-//	len(mockedSession.HistoryCalls())
-func (mock *SessionMock) HistoryCalls() []struct {
-} {
-	var calls []struct {
-	}
-	mock.lockHistory.RLock()
-	calls = mock.calls.History
-	mock.lockHistory.RUnlock()
 	return calls
 }
 
