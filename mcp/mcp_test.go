@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gollem-dev/gollem"
@@ -478,6 +480,198 @@ func TestWithOfficialSDKServer(t *testing.T) {
 			"content_2": "Second content",
 		}
 		gt.Equal(t, expected, result)
+	})
+}
+
+// TestHTTPHeadersAreSent verifies that the headers set with
+// WithStreamableHTTPHeaders and WithSSEHeaders actually reach the MCP
+// server. Before the fix, both options only stored the headers in the
+// Client and no request ever carried them.
+func TestHTTPHeadersAreSent(t *testing.T) {
+	ctx := t.Context()
+
+	impl := &officialmcp.Implementation{Name: "test-server", Version: "1.0.0"}
+	server := officialmcp.NewServer(impl, nil)
+	server.AddTool(&officialmcp.Tool{
+		Name:        "greet",
+		Description: "say hello",
+		InputSchema: map[string]any{"type": "object"},
+	}, func(ctx context.Context, req *officialmcp.CallToolRequest) (*officialmcp.CallToolResult, error) {
+		return &officialmcp.CallToolResult{
+			Content: []officialmcp.Content{&officialmcp.TextContent{Text: "Hello!"}},
+		}, nil
+	})
+
+	// record wraps a handler and keeps a clone of the headers of every
+	// request it receives.
+	record := func(next http.Handler) (http.Handler, func() []http.Header) {
+		var mu sync.Mutex
+		var seen []http.Header
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			seen = append(seen, r.Header.Clone())
+			mu.Unlock()
+			next.ServeHTTP(w, r)
+		})
+		return handler, func() []http.Header {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(seen)
+		}
+	}
+
+	// assertHeadersSent requires every recorded request to carry the
+	// configured headers: checking only one request would miss a
+	// regression where a later request (a message POST after the
+	// initial handshake, for example) drops them.
+	assertHeadersSent := func(t *testing.T, seen []http.Header) {
+		t.Helper()
+		gt.Array(t, seen).Longer(0)
+		for i, h := range seen {
+			if h.Get("Authorization") != "Bearer test-token" || h.Get("X-Custom-Header") != "test-value" {
+				t.Errorf("request %d did not carry the configured headers, got: %v", i, h)
+			}
+		}
+	}
+
+	assertHeadersNotSent := func(t *testing.T, seen []http.Header) {
+		t.Helper()
+		gt.Array(t, seen).Longer(0)
+		for i, h := range seen {
+			if h.Get("Authorization") != "" || h.Get("X-Custom-Header") != "" {
+				t.Errorf("request %d carried a configured header to another origin, got: %v", i, h)
+			}
+		}
+	}
+
+	t.Run("StreamableHTTP", func(t *testing.T) {
+		handler, seen := record(officialmcp.NewStreamableHTTPHandler(func(r *http.Request) *officialmcp.Server {
+			return server
+		}, nil))
+		httpServer := httptest.NewServer(handler)
+		defer httpServer.Close()
+
+		mcpClient, err := mcp.NewStreamableHTTP(ctx, httpServer.URL,
+			mcp.WithStreamableHTTPHeaders(map[string]string{
+				"Authorization":   "Bearer test-token",
+				"X-Custom-Header": "test-value",
+			}))
+		gt.NoError(t, err)
+		defer func() { _ = mcpClient.Close() }()
+
+		specs, err := mcpClient.Specs(ctx)
+		gt.NoError(t, err)
+		gt.Array(t, specs).Length(1)
+
+		assertHeadersSent(t, seen())
+	})
+
+	t.Run("SSE", func(t *testing.T) {
+		handler, seen := record(officialmcp.NewSSEHandler(func(r *http.Request) *officialmcp.Server {
+			return server
+		}, nil))
+		httpServer := httptest.NewServer(handler)
+		defer httpServer.Close()
+
+		mcpClient, err := mcp.NewSSE(ctx, httpServer.URL,
+			mcp.WithSSEHeaders(map[string]string{
+				"Authorization":   "Bearer test-token",
+				"X-Custom-Header": "test-value",
+			}))
+		gt.NoError(t, err)
+		defer func() { _ = mcpClient.Close() }()
+
+		specs, err := mcpClient.Specs(ctx)
+		gt.NoError(t, err)
+		gt.Array(t, specs).Length(1)
+
+		assertHeadersSent(t, seen())
+	})
+
+	// A redirect to the same origin keeps the configured headers.
+	t.Run("StreamableHTTP same-origin redirect keeps headers", func(t *testing.T) {
+		sdkHandler := officialmcp.NewStreamableHTTPHandler(func(r *http.Request) *officialmcp.Server {
+			return server
+		}, nil)
+		recorded, seen := record(sdkHandler)
+
+		mux := http.NewServeMux()
+		mux.Handle("/mcp", recorded)
+		mux.HandleFunc("/entry", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/mcp", http.StatusTemporaryRedirect)
+		})
+		httpServer := httptest.NewServer(mux)
+		defer httpServer.Close()
+
+		mcpClient, err := mcp.NewStreamableHTTP(ctx, httpServer.URL+"/entry",
+			mcp.WithStreamableHTTPHeaders(map[string]string{
+				"Authorization":   "Bearer test-token",
+				"X-Custom-Header": "test-value",
+			}))
+		gt.NoError(t, err)
+		defer func() { _ = mcpClient.Close() }()
+
+		specs, err := mcpClient.Specs(ctx)
+		gt.NoError(t, err)
+		gt.Array(t, specs).Length(1)
+
+		assertHeadersSent(t, seen())
+	})
+
+	// A redirect to another origin (here: same host, different port)
+	// must not receive the configured headers. net/http withholds
+	// sensitive headers from such a hop, and the header injection must
+	// not undo that.
+	t.Run("StreamableHTTP cross-origin redirect does not forward headers", func(t *testing.T) {
+		back, seenBack := record(officialmcp.NewStreamableHTTPHandler(func(r *http.Request) *officialmcp.Server {
+			return server
+		}, nil))
+		backServer := httptest.NewServer(back)
+		defer backServer.Close()
+
+		frontServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, backServer.URL, http.StatusTemporaryRedirect)
+		}))
+		defer frontServer.Close()
+
+		mcpClient, err := mcp.NewStreamableHTTP(ctx, frontServer.URL,
+			mcp.WithStreamableHTTPHeaders(map[string]string{
+				"Authorization":   "Bearer test-token",
+				"X-Custom-Header": "test-value",
+			}))
+		gt.NoError(t, err)
+		defer func() { _ = mcpClient.Close() }()
+
+		specs, err := mcpClient.Specs(ctx)
+		gt.NoError(t, err)
+		gt.Array(t, specs).Length(1)
+
+		assertHeadersNotSent(t, seenBack())
+	})
+
+	// A nil HTTP client passed with the client option falls back to the
+	// default client instead of panicking when headers are configured.
+	t.Run("StreamableHTTP with nil client and headers", func(t *testing.T) {
+		handler, seen := record(officialmcp.NewStreamableHTTPHandler(func(r *http.Request) *officialmcp.Server {
+			return server
+		}, nil))
+		httpServer := httptest.NewServer(handler)
+		defer httpServer.Close()
+
+		mcpClient, err := mcp.NewStreamableHTTP(ctx, httpServer.URL,
+			mcp.WithStreamableHTTPClient(nil),
+			mcp.WithStreamableHTTPHeaders(map[string]string{
+				"Authorization":   "Bearer test-token",
+				"X-Custom-Header": "test-value",
+			}))
+		gt.NoError(t, err)
+		defer func() { _ = mcpClient.Close() }()
+
+		specs, err := mcpClient.Specs(ctx)
+		gt.NoError(t, err)
+		gt.Array(t, specs).Length(1)
+
+		assertHeadersSent(t, seen())
 	})
 }
 
