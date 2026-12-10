@@ -189,6 +189,15 @@ func (r *asyncRuntime) event(name string, t *asyncTask, duration time.Duration, 
 		"task_id", ev.TaskID, "duration_ms", ev.DurationMS, "pending", pending, "mode", r.mode)
 }
 
+// taskContext returns the context of one call: cancelled by close, and ended
+// by the per-call timeout when one is set.
+func (r *asyncRuntime) taskContext() (context.Context, context.CancelFunc) {
+	if r.timeout > 0 {
+		return context.WithTimeout(r.ctx, r.timeout)
+	}
+	return context.WithCancel(r.ctx)
+}
+
 // start launches call and returns its task. A call whose ID is already known
 // is not launched again; the existing task is returned with started false, so
 // a streamed call that is reported twice runs once.
@@ -213,13 +222,9 @@ func (r *asyncRuntime) start(call *FunctionCall, tool Tool) (task *asyncTask, st
 		delivery:  deliveryNone,
 		startedAt: time.Now(),
 	}
-	var taskCtx context.Context
-	var cancel context.CancelFunc
-	if r.timeout > 0 {
-		taskCtx, cancel = context.WithTimeout(r.ctx, r.timeout)
-	} else {
-		taskCtx, cancel = context.WithCancel(r.ctx)
-	}
+	// cancel is called by the worker goroutine below when the call ends, and
+	// through t.cancel by cancelTask and close.
+	taskCtx, cancel := r.taskContext()
 	t.cancel = cancel
 	r.tasks[t.id] = t
 	if call.ID != "" {
