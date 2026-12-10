@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gollem 非同期ツール呼び出し spec</title>
+<meta name="claude:search" content="Go ライブラリ gollem に、Claude・OpenAI・Gemini のネイティブ非同期ツール呼び出しと、非対応時の emulated 実行を加える開発 spec。要求事項、基本設計、設計判断、テスト計画、インターフェース定義、実装計画の6章からなる設計文書で、図と表で構造と動作を説明する。">
+<style>
+  /*
+  VOICE: calm technical design document, conclusion first
+  IDEA: an engineering design review document
+  PICTURE: inline SVG diagrams of components, states and message sequences
+  COLOUR and TYPE: white or deep grey ground, blue for runtime, green for success, amber for decisions
+  LAYOUT: one readable column up to 60rem, section links on top
+  */
+  :root{color-scheme:light dark;--bg:light-dark(#ffffff,#16191c);--ink:light-dark(#1b1f23,#e6e8ea)}
+  :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+  *{box-sizing:border-box;min-width:0}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Inter","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+  pre,.scroll{overflow-x:auto}.spec pre{background:#8881;padding:.8rem 1rem;border-radius:6px}.spec pre code{background:none;padding:0}code{overflow-wrap:anywhere}html{scroll-padding-top:72px}
+  .spec { max-width: 60rem; margin: 0 auto; padding: 1rem max(4vw,16px) 4rem; line-height: 1.7; }
+  .spec h1 { border-bottom: 2px solid currentColor; padding-bottom: .3rem; font-size: clamp(26px,4vw,38px); line-height:1.2; text-wrap:balance }
+  .spec h2 { margin-top: 2.6rem; border-bottom: 1px solid #8884; padding-bottom: .2rem; }
+  .spec h3 { margin-top: 1.8rem; }
+  .spec .note { border-left: 4px solid #8888; padding: .4rem .9rem; background: #8881; border-radius: 4px; }
+  .spec .decide { border-left: 4px solid #d98a2b; padding: .5rem .9rem; background: #d98a2b26; border-radius: 4px; margin: 1rem 0; }
+  .spec .decide::before { content: "要判断"; display: block; font-weight: 700; font-size: .85em; letter-spacing: .08em; color: #c2761a; margin-bottom: .25rem; }
+  .spec ul.tasks { list-style: none; padding-left: 1.2rem; }
+  .spec li.task { position: relative; }
+  .spec li.task::before { position: absolute; left: -1.2rem; }
+  .spec li.task.todo::before { content: "☐"; }
+  .spec li.task.done::before { content: "☑"; }
+  .spec li.task.done { opacity: .65; }
+  .spec figure { margin: 1.2rem 0; }
+  .spec figcaption { font-size: .9em; opacity: .8; margin-top: .5rem; }
+  .spec .scroll { overflow-x: auto; }
+  .spec table { border-collapse: collapse; width: 100%; }
+  .spec th, .spec td { border-bottom: 1px solid #8884; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  .spec code { background: #8882; padding: .1rem .3rem; border-radius: 3px; font-size: .92em }
+  .spec .chip { display: inline-block; font-size: .85em; padding: .05rem .5rem; margin: .1rem .3rem .1rem 0; border-radius: 4px; white-space: nowrap; }
+  .spec .chip.ok { background: #2e9e6626; }
+  .spec .chip.edge { background: #d98a2b33; }
+  .spec .chip.err { background: #d0444433; }
+  .spec summary { cursor: pointer; font-weight: 600; }
+  .spec nav.toc{display:flex;flex-wrap:wrap;gap:.3rem 1rem;font-size:.92em;margin:.6rem 0 1.4rem}
+  .spec nav.toc a{color:inherit}
+  .spec svg{display:block;width:100%;height:auto;font:12.5px "Inter","Hiragino Sans","Noto Sans JP",system-ui,sans-serif}
+  .spec svg text{fill:currentColor}
+  .spec svg .t{font-weight:700}
+  .spec svg .s{font-size:11px;opacity:.85}
+  .spec svg .b{fill:#4a7bd61f;stroke:#4a7bd6}
+  .spec svg .g{fill:#2e9e661f;stroke:#2e9e66}
+  .spec svg .o{fill:#d98a2b24;stroke:#d98a2b}
+  .spec svg .r{fill:#d044441f;stroke:#d04444}
+  .spec svg .n{fill:#8881;stroke:#888}
+  .spec svg .ln{stroke:currentColor;fill:none;stroke-width:1.3}
+  .spec svg .dl{stroke:currentColor;fill:none;stroke-width:1.2;stroke-dasharray:4 3}
+  .spec svg .lane{stroke:#8886;stroke-dasharray:2 3}
+  @media(max-width:600px){table{font-size:13px}.spec svg{font-size:11px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+</defs></svg>
+<article class="spec">
+  <h1>gollem ネイティブ非同期ツール呼び出し Specification</h1>
+  <p>ブランチ <code>claude/project-thread-bvitso</code>。Claude・OpenAI・Gemini の各プロバイダが提供する非同期ツール呼び出しの仕組みを gollem の Agent から使えるようにし、仕組みがない環境では通常のツール呼び出しで同じ動作を再現する（emulated）。既存の同期ツール呼び出しの動作は、<code>WithAsyncTools</code> を指定しない限り一切変えない。</p>
+  <nav class="toc"><a href="#s1">1. 要求事項</a><a href="#s2">2. 基本設計</a><a href="#s3">3. 設計判断</a><a href="#s4">4. テスト計画</a><a href="#s5">5. インターフェースとスキーマ</a><a href="#s6">6. 実装計画</a></nav>
+
+  <!-- ============================================================ -->
+  <h2 id="s1">1. 要求事項 (Requirements)</h2>
+  <h3>概要</h3>
+  <p>時間のかかるツール（ログ検索、ビルド、外部 API の呼び出しなど）を、モデルの推論を止めずに実行できるようにする。モデルはツールの完了を待たずに次の作業へ進み、ツールの最終結果は完了後にモデルへ届く。Claude（Messages API）、OpenAI（Responses API）、Gemini（Vertex AI の Live API）はそれぞれ独自のプロトコルでこれを提供しているため、gollem はプロバイダの違いを Agent の共通の実行部（共通ランタイム）で吸収する。</p>
+  <p>参照した公式仕様: <a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/async-tools">Claude Async tools</a>、<a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/make-tool-calls-async">Claude Make tool calls async</a>、<a href="https://developers.openai.com/api/docs/guides/async-tool-calling">OpenAI Async tool calling</a>、<a href="https://ai.google.dev/gemini-api/docs/live-tools">Gemini Tool use with Live API</a>、<a href="https://ai.google.dev/api/live">Gemini Live API reference</a>、<a href="https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/asynchronous-function-calling">Vertex AI Asynchronous function calling</a>（Vertex AI のページは本文を取得できず、SDK の型とリリースノートで確認した）。</p>
+
+  <h3>機能要件</h3>
+  <ul>
+    <li><strong>R1 モードの選択</strong> — <code>WithAsyncTools(names...)</code> で非同期に実行するツールを名前で指定し、<code>WithAsyncToolMode</code> で disabled / native / emulated / auto の4つから実行方式を選べる。auto は、LLM クライアントがそのモデルとエンドポイントでのネイティブ対応を報告すれば native、報告しなければ emulated を選ぶ。native を指定して対応がない場合は <code>ErrAsyncToolUnsupported</code> を返す。</li>
+    <li><strong>R2 共通ランタイム</strong> — 非同期の呼び出し1件ごとに、状態（pending → running → completed / failed / cancelled / timed_out）を管理する。並行数の上限、呼び出しごとのタイムアウト、ツールの panic の回復を、3プロバイダと emulated で共通に提供する。</li>
+    <li><strong>R3 結果の配信</strong> — 最終結果は、プロバイダが受け付ける時点でだけ、元の呼び出し ID で、1回だけモデルへ送る。モデルが待機を求めた（Claude の <code>wait</code>、OpenAI と emulated の <code>wait_for_tasks</code>）場合は、結果が揃うか上限時間が過ぎるまで応答を保留する。結果が届いていない呼び出しが残る間は、モデルが最終回答を出しても Strategy に渡さず、次の結果を待って送る。</li>
+    <li><strong>R4 Claude のネイティブ対応</strong> — 非同期の <code>tool_use</code> に <code>status: "running"</code> の <code>tool_result</code> を即座に返し、最終結果を同じ <code>tool_use_id</code> の <code>tool_result</code> で後から送る。待機用の <code>wait</code> ツール（<code>type: "wait_20261101"</code>）を宣言する。対応の有無は Models API の <code>capabilities.async_tools.supported</code> で判定する。Vertex AI 経由の Claude は明示的に有効化した場合だけネイティブにする。</li>
+    <li><strong>R5 OpenAI のネイティブ対応</strong> — Responses API を使うクライアントで、明示的に有効化した場合だけ、非同期ツールを <code>"async": true</code> で宣言し、<code>function_call_output</code> を後から同じ <code>call_id</code> で送る。Chat Completions API を使うクライアントは常に emulated にし、Responses API へ自動で切り替えない。</li>
+    <li><strong>R6 Gemini のネイティブ対応</strong> — Vertex AI の Live API を使うクライアントで、明示的に有効化した場合だけ、非同期ツールを <code>NON_BLOCKING</code>、それ以外を <code>BLOCKING</code> として宣言し、最終結果を <code>scheduling</code>（INTERRUPT / WHEN_IDLE / SILENT、既定は WHEN_IDLE）付きの <code>FunctionResponse</code> で送る。サーバーからの <code>toolCallCancellation</code> で該当する呼び出しを止め、結果を送らない。GenerateContent のリクエストには Live API 専用のフィールドを入れない。</li>
+    <li><strong>R7 emulated</strong> — ネイティブ対応がない場合、非同期ツールは task ID を即座に返し、Agent が <code>wait_for_tasks</code> / <code>get_task_status</code> / <code>cancel_task</code> の3ツールを追加する。どのプロバイダ（Ollama、サードパーティの <code>LLMClient</code> を含む）でも動く。</li>
+    <li><strong>R8 ストリーミング</strong> — <code>ResponseModeStreaming</code> で、非同期の呼び出しはその呼び出しのチャンクが届いた時点で開始する。</li>
+    <li><strong>R9 履歴と永続化</strong> — 履歴はどの時点でもプロバイダにとって有効な形を保つ。<code>Execute</code> の終了時に未完了の呼び出しが残れば、結果が不明であることを示す失敗の結果を記録して保存する。復元した履歴から再開するとき、ツールを再実行しない。compacter ミドルウェアは、最終結果がまだない呼び出しを要約で消さない。</li>
+    <li><strong>R10 ミドルウェアとトレース</strong> — 非同期の呼び出しも、同期の呼び出しと同じ <code>ToolMiddleware</code> の連鎖を1回だけ通る。開始・終了・配信・待機をトレースのイベントとして記録する。</li>
+    <li><strong>R11 例とドキュメント</strong> — <code>examples/async_tools</code> と <code>docs/async-tools.md</code> を追加し、既存ドキュメントから参照する。</li>
+  </ul>
+  <h3>非機能要件</h3>
+  <ul>
+    <li><strong>R12 キャンセルと資源の安全性</strong> — <code>Execute</code> が理由を問わず終了したら、実行中のすべての呼び出しの context をキャンセルし、起動したすべての goroutine の終了を待ってから戻る。<code>-race</code> で競合が検出されない。</li>
+    <li><strong>R13 互換性</strong> — 公開インターフェース（<code>LLMClient</code>、<code>Session</code>、<code>Tool</code>、<code>ToolSet</code>）に必須のメソッドを追加しない。<code>WithAsyncTools</code> を使わない利用者の動作と保存済み履歴の読み込みを変えない。</li>
+    <li><strong>R14 検証</strong> — 3プロバイダすべてで同じ受け入れシナリオを、実 API に依存しない決定的なテストで検証する。<code>gofmt</code>、<code>go vet</code>、<code>go test</code>、<code>go test -race</code>、<code>golangci-lint</code>、<code>gosec</code> がすべて通る。</li>
+  </ul>
+  <h3>制約事項</h3>
+  <ul>
+    <li>公式仕様にないフィールドを作らない。SDK に型がないフィールドは、SDK の追加フィールドの仕組みで送る。</li>
+    <li>副作用のあるツールを自動で再試行しない。結果が不明な呼び出しは、不明であることをモデルに伝える。</li>
+    <li>実 API で確認していない動作を確認済みと報告しない（実 API のテストは環境変数がない場合にスキップする）。</li>
+    <li>リポジトリの規約に従う: コメントとリテラルは英語、テストは <code>package xxx_test</code> と <code>gt</code> によるヘルパー駆動の形式、エラーは <code>goerr/v2</code>、テスト以外で <code>os.Getenv</code> を使わない、エラーを握りつぶさない。</li>
+    <li>google.golang.org/genai は v1.57.0 以上が必要（Vertex AI の Live API 接続で <code>behavior</code> を送れる最初の版）。</li>
+  </ul>
+
+  <!-- ============================================================ -->
+  <h2 id="s2">2. 基本設計 (High-Level Design)</h2>
+
+  <h3>設計全体の考え方</h3>
+  <p>3プロバイダのプロトコルは、「呼び出しを受けた直後に何を返すか」「最終結果をいつ送れるか」「モデルがどう待機を求めるか」が異なるだけで、「ツールを別の goroutine で走らせ、終わったら結果を元の呼び出し ID で送る」という骨格は共通である。そこで、骨格（呼び出しの実行、状態、送る時点の管理）を Agent 側の共通ランタイム（<code>asyncRuntime</code>）に置き、プロトコルの差（結果の符号化、待機ツールの判別、宣言の形）を各プロバイダの <code>Session</code> 実装に閉じ込める。両者をつなぐのが、任意実装のインターフェース <code>AsyncToolClient</code>（クライアント側：ネイティブ対応の有無）と <code>AsyncToolSession</code>（セッション側：呼び出しと待機の判別、待機への応答の作成）である。</p>
+  <p>非同期にするツールは利用者が名前で選ぶ。名前を指定しないツールは、これまでどおり同期で実行され、Agent のループも変わらない。</p>
+  <figure>
+    <svg viewBox="0 0 780 370" role="img" aria-label="Agent のループ、共通ランタイム、ツールの goroutine、セッションの関係"><g transform="translate(0,26)">
+      <rect class="n" x="10" y="110" width="160" height="96" rx="8"/>
+      <text class="t" x="22" y="134">Agent.Execute のループ</text>
+      <text class="s" x="22" y="154">Generate / Stream を呼ぶ</text>
+      <text class="s" x="22" y="172">同期ツールはその場で実行</text>
+      <text class="s" x="22" y="190">結果を次の入力にまとめる</text>
+
+      <rect class="b" x="250" y="30" width="250" height="150" rx="8"/>
+      <text class="t" x="262" y="54">asyncExecution（Execute 1回に1つ）</text>
+      <rect class="b" x="266" y="68" width="218" height="98" rx="6"/>
+      <text class="t" x="278" y="90">asyncRuntime</text>
+      <text class="s" x="278" y="110">asyncTask の表（task ID / 呼び出し ID）</text>
+      <text class="s" x="278" y="128">並行数の上限（sem）・タイムアウト</text>
+      <text class="s" x="278" y="146">goroutine の所有（wg）・配信の状態</text>
+
+      <rect class="g" x="250" y="230" width="250" height="70" rx="8"/>
+      <text class="t" x="262" y="254">Tool.Run</text>
+      <text class="s" x="262" y="274">呼び出し1件ごとの goroutine</text>
+      <text class="s" x="262" y="290">ToolMiddleware の連鎖を通る</text>
+
+      <rect class="o" x="580" y="20" width="190" height="130" rx="8"/>
+      <text class="t" x="592" y="44">native のセッション</text>
+      <text class="s" x="592" y="64">AsyncToolSession を実装</text>
+      <text class="s" x="592" y="86">Claude（Messages API）</text>
+      <text class="s" x="592" y="104">OpenAI（Responses API）</text>
+      <text class="s" x="592" y="122">Gemini（Vertex AI Live API）</text>
+
+      <rect class="n" x="580" y="180" width="190" height="120" rx="8"/>
+      <text class="t" x="592" y="204">emulated のセッション</text>
+      <text class="s" x="592" y="224">通常の Session（全プロバイダ）</text>
+      <text class="s" x="592" y="244">追加ツール:</text>
+      <text class="s" x="592" y="262">wait_for_tasks / get_task_status</text>
+      <text class="s" x="592" y="280">/ cancel_task</text>
+
+      <path class="ln" d="M170 132 L250 132" marker-end="url(#ar)"/>
+      <text class="s" x="176" y="114">非同期の</text><text class="s" x="176" y="126">呼び出し</text>
+      <path class="ln" d="M330 180 L330 230" marker-end="url(#ar)"/>
+      <text class="s" x="338" y="210">起動</text>
+      <path class="ln" d="M420 230 L420 180" marker-end="url(#ar)"/>
+      <text class="s" x="428" y="210">最終結果</text>
+      <path class="ln" d="M90 110 L90 -12 L675 -12 L675 20" marker-end="url(#ar)"/>
+      <text class="s" x="260" y="-17">Generate / Stream（結果を入力として渡す）</text>
+      <path class="ln" d="M90 206 L90 318 L675 318 L675 300" marker-end="url(#ar)"/>
+      <text class="s" x="260" y="334">Generate / Stream（emulated の場合）</text>
+    </g></svg>
+    <figcaption>箱は構成要素、実線の矢印は呼び出しまたはデータの受け渡しを表す。Agent は native と emulated のどちらか一方のセッションだけを使う。共通ランタイムはプロバイダの種類を知らず、プロバイダ固有の処理はセッション側だけにある。</figcaption>
+  </figure>
+
+  <h3>実行方式の決定</h3>
+  <p>実行方式は <code>Execute</code> がセッションを作る時点で1回だけ決まり、その <code>Execute</code> の間は変わらない。auto の判定に使うのは、LLM クライアントが任意で実装する <code>AsyncToolClient.NativeAsyncTools(ctx)</code> の戻り値だけである。このメソッドを実装しないクライアント（Ollama、サードパーティの実装）は「対応なし」として扱う。<code>NativeAsyncTools</code> がエラーを返した場合は、auto でも emulated に落とさず <code>Execute</code> がそのエラーを返す（エラーを握りつぶさないため）。</p>
+  <figure>
+    <svg viewBox="0 0 780 250" role="img" aria-label="実行方式の決定の流れ">
+      <rect class="n" x="10" y="100" width="150" height="50" rx="8"/>
+      <text class="t" x="22" y="122">WithAsyncTools の指定</text>
+      <text class="s" x="22" y="140">と WithAsyncToolMode</text>
+
+      <rect class="n" x="230" y="10" width="160" height="40" rx="8"/><text x="242" y="35">disabled / 名前なし</text>
+      <rect class="n" x="230" y="70" width="160" height="40" rx="8"/><text x="242" y="95">emulated</text>
+      <rect class="n" x="230" y="140" width="160" height="40" rx="8"/><text x="242" y="165">auto（既定）</text>
+      <rect class="n" x="230" y="200" width="160" height="40" rx="8"/><text x="242" y="225">native</text>
+
+      <rect class="b" x="450" y="150" width="150" height="80" rx="8"/>
+      <text class="t" x="462" y="172">AsyncToolClient を</text>
+      <text class="t" x="462" y="190">実装し、</text>
+      <text class="t" x="462" y="208">NativeAsyncTools が true?</text>
+
+      <rect class="n" x="650" y="10" width="120" height="40" rx="8"/><text x="662" y="35">すべて同期</text>
+      <rect class="g" x="650" y="70" width="120" height="40" rx="8"/><text x="662" y="95">emulated</text>
+      <rect class="o" x="650" y="140" width="120" height="40" rx="8"/><text x="662" y="165">native</text>
+      <rect class="r" x="650" y="200" width="120" height="44" rx="8"/><text class="s" x="658" y="219">ErrAsyncTool</text><text class="s" x="658" y="235">Unsupported</text>
+
+      <path class="ln" d="M160 115 L230 30" marker-end="url(#ar)"/>
+      <path class="ln" d="M160 120 L230 90" marker-end="url(#ar)"/>
+      <path class="ln" d="M160 130 L230 160" marker-end="url(#ar)"/>
+      <path class="ln" d="M160 140 L230 220" marker-end="url(#ar)"/>
+      <path class="ln" d="M390 30 L650 30" marker-end="url(#ar)"/>
+      <path class="ln" d="M390 90 L650 90" marker-end="url(#ar)"/>
+      <path class="ln" d="M390 160 L450 175" marker-end="url(#ar)"/>
+      <path class="ln" d="M390 220 L450 210" marker-end="url(#ar)"/>
+      <path class="ln" d="M600 165 L650 160" marker-end="url(#ar)"/>
+      <text class="s" x="608" y="152">はい</text>
+      <path class="ln" d="M600 180 L650 100" marker-end="url(#ar)"/>
+      <text class="s" x="604" y="122">いいえ（auto）</text>
+      <path class="ln" d="M600 215 L650 222" marker-end="url(#ar)"/>
+      <text class="s" x="560" y="246">いいえ（native）</text>
+    </svg>
+    <figcaption>箱は設定値または判定、矢印は判定の分岐を表す。native の結果になったときだけ、Agent はセッションを <code>WithSessionAsyncTools(names...)</code> 付きで作り、そのセッションが <code>AsyncToolSession</code> を実装していることを確認する。</figcaption>
+  </figure>
+  <p>各クライアントの <code>NativeAsyncTools</code> の判定方法は次のとおり。OpenAI と Gemini には対応を問い合わせる API がないため、明示的な有効化だけで判定する。</p>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th>クライアント</th><th>NativeAsyncTools が true になる条件</th></tr>
+      <tr><td>Claude（<code>claude.New</code>）</td><td>Models API が設定中のモデルについて <code>capabilities.async_tools.supported: true</code> を返す。<code>claude.WithNativeAsyncTools(bool)</code> を指定した場合はその値（問い合わせない）</td></tr>
+      <tr><td>Claude on Vertex AI（<code>claude.NewWithVertex</code>）</td><td><code>claude.WithVertexNativeAsyncTools(true)</code> を指定した場合だけ</td></tr>
+      <tr><td>OpenAI（<code>openai.New</code>）</td><td><code>openai.WithResponsesAPI()</code> と <code>openai.WithNativeAsyncTools(true)</code> の両方を指定した場合だけ</td></tr>
+      <tr><td>Gemini（<code>gemini.New</code>）</td><td><code>gemini.WithLiveAPI()</code> と <code>gemini.WithNativeAsyncTools(true)</code> の両方を指定した場合だけ</td></tr>
+      <tr><td>それ以外（Ollama など）</td><td>実装しないため常に false</td></tr>
+    </table></div>
+    <figcaption>表の各行がクライアント1種類に対応する。どの条件も、利用者が使っている API を gollem が別の API へ切り替えることはない。</figcaption>
+  </figure>
+
+  <h3>呼び出し1件の記録（asyncTask）と2つの状態</h3>
+  <p>共通ランタイムは、モデルが出した非同期の呼び出し1件につき <code>asyncTask</code> を1件作る。<code>asyncTask</code> は <code>Execute</code> 1回の間だけメモリ上にあり、保存しない（保存されるのは、モデルに送った結果を含む会話履歴だけ）。1件は2つのキーで引ける: gollem が採番する task ID（emulated ではモデルにも見せる）と、プロバイダの呼び出し ID（Claude の <code>tool_use_id</code>、OpenAI の <code>call_id</code>、Gemini の <code>FunctionCall.id</code>）である。</p>
+  <p><code>asyncTask</code> は独立した2つの状態を持つ。<strong>実行の状態</strong>（<code>state</code>）はツールが今どうなっているかを表し、<strong>配信の状態</strong>（<code>delivery</code>）はその呼び出しについて何をモデルへ送り終えたかを表す。2つを分けるのは、ツールが終わっていても、プロバイダが結果を受け付ける時点まで送れないことがあるためである（例: Claude で <code>status: "running"</code> の結果をまだ送っていない、Gemini でモデルの発話が続いている）。</p>
+  <figure>
+    <svg viewBox="0 0 780 300" role="img" aria-label="実行の状態と配信の状態の遷移">
+      <text class="t" x="10" y="22">実行の状態（state）</text>
+      <rect class="n" x="10" y="36" width="100" height="36" rx="18"/><text x="30" y="59">pending</text>
+      <rect class="b" x="160" y="36" width="100" height="36" rx="18"/><text x="182" y="59">running</text>
+      <rect class="g" x="330" y="10" width="110" height="30" rx="15"/><text x="346" y="30">completed</text>
+      <rect class="r" x="330" y="46" width="110" height="30" rx="15"/><text x="358" y="66">failed</text>
+      <rect class="r" x="460" y="10" width="110" height="30" rx="15"/><text x="474" y="30">cancelled</text>
+      <rect class="r" x="460" y="46" width="110" height="30" rx="15"/><text x="474" y="66">timed_out</text>
+      <path class="ln" d="M110 54 L160 54" marker-end="url(#ar)"/>
+      <text class="s" x="96" y="92">並行数の枠を得る</text>
+      <path class="ln" d="M260 50 L330 26" marker-end="url(#ar)"/>
+      <path class="ln" d="M260 58 L330 61" marker-end="url(#ar)"/>
+      <text class="s" x="590" y="30">← pending / running から:</text><text class="s" x="590" y="44">停止要求・プロバイダの取り消し</text>
+      <text class="s" x="590" y="66">← running から:</text><text class="s" x="590" y="80">WithAsyncToolTimeout の経過</text>
+      <text class="s" x="270" y="96">エラーまたは panic は failed</text>
+
+      <line class="lane" x1="0" y1="120" x2="780" y2="120"/>
+      <text class="t" x="10" y="148">配信の状態（delivery）</text>
+      <rect class="n" x="10" y="166" width="110" height="40" rx="6"/><text x="18" y="191">deliveryNone</text>
+      <rect class="o" x="150" y="166" width="130" height="40" rx="6"/><text class="s" x="158" y="184">deliveryFirst</text><text class="s" x="158" y="199">Queued</text>
+      <rect class="o" x="310" y="166" width="120" height="40" rx="6"/><text class="s" x="318" y="184">deliveryFirst</text><text class="s" x="318" y="199">Sent</text>
+      <rect class="o" x="460" y="166" width="130" height="40" rx="6"/><text class="s" x="468" y="184">deliveryResult</text><text class="s" x="468" y="199">Queued</text>
+      <rect class="g" x="620" y="166" width="140" height="40" rx="6"/><text class="s" x="628" y="184">deliveryResult</text><text class="s" x="628" y="199">Sent（以後送らない）</text>
+      <rect class="r" x="610" y="240" width="160" height="40" rx="6"/><text class="s" x="618" y="258">deliverySuppressed</text><text class="s" x="618" y="273">（送ってはならない）</text>
+      <path class="ln" d="M120 186 L150 186" marker-end="url(#ar)"/>
+      <path class="ln" d="M280 186 L310 186" marker-end="url(#ar)"/>
+      <path class="ln" d="M430 186 L460 186" marker-end="url(#ar)"/>
+      <path class="ln" d="M590 186 L620 186" marker-end="url(#ar)"/>
+      <path class="dl" d="M80 206 C 150 250, 380 240, 460 200" marker-end="url(#ar)"/>
+      <text class="s" x="40" y="262">最初の結果を送る前に終わった場合、最終結果がそれに置き換わる</text>
+      <path class="dl" d="M400 206 L610 256" marker-end="url(#ar)"/>
+      <text class="s" x="300" y="294">プロバイダが取り消した（Gemini の toolCallCancellation）</text>
+    </svg>
+    <figcaption>角丸の箱は状態、矢印は状態遷移を表す。上段と下段は同じ <code>asyncTask</code> 1件が持つ別々の状態である。「最初の結果」は、Claude では <code>status: "running"</code> の <code>tool_result</code>、emulated では task ID を返すツール結果を指す。OpenAI と Gemini には最初の結果がないため、配信の状態は最初の結果を送ったものとして扱い（<code>deliveryFirstSent</code>）、最終結果だけが送られる。</figcaption>
+  </figure>
+  <p>守る条件は3つある。(1) 最終結果は <code>deliveryResultSent</code> になった後は二度と送らない。(2) 最終結果は、最初の結果を送った後（または最初の結果を置き換える形で）だけ送る。(3) 結果をまとめて送るときは、ツールが終わった順（<code>seq</code> の順）に並べる。共通ランタイムはツールの実行中や待機中にロックを持たず、状態が変わるたびに閉じて作り直すチャネルで待機側を起こす。</p>
+
+  <h3>Agent のループと結果を送る時点（Claude の例）</h3>
+  <p>Agent のループは、モデルの応答1回ごとに「同期の呼び出しを実行し、非同期の呼び出しを共通ランタイムに渡し、次の入力をまとめて送る」を繰り返す。変更点は3つある。(a) 非同期の呼び出しは結果を待たずに最初の結果（またはなし）を入力に入れる。(b) 次のリクエストを送る直前に、それまでに終わった呼び出しの最終結果を入力に加える。(c) 応答に呼び出しがない、または送る入力がない場合でも、結果が届いていない呼び出しが残っていれば、Strategy に渡さず、次の最終結果を待ってから送る。</p>
+  <p>具体例: ツール <code>search_logs</code>（非同期、30秒かかる）と <code>get_time</code>（同期）を持つ Agent が Claude で動く。</p>
+  <figure>
+    <svg viewBox="0 0 780 380" role="img" aria-label="Claude での search_logs の実行と結果の配信の時系列">
+      <text class="t" x="60" y="20">Claude</text>
+      <text class="t" x="300" y="20">Agent のループ</text>
+      <text class="t" x="560" y="20">asyncRuntime / Tool.Run</text>
+      <line class="lane" x1="90" y1="30" x2="90" y2="370"/>
+      <line class="lane" x1="340" y1="30" x2="340" y2="370"/>
+      <line class="lane" x1="620" y1="30" x2="620" y2="370"/>
+      <text class="s" x="4" y="52">t=0s</text>
+      <path class="ln" d="M90 50 L340 50" marker-end="url(#ar)"/>
+      <text class="s" x="100" y="44">tool_use toolu_A, toolu_B</text>
+      <path class="ln" d="M340 70 L620 70" marker-end="url(#ar)"/>
+      <text class="s" x="350" y="64">toolu_A を渡す（task 1: running）</text>
+      <text class="s" x="350" y="92">get_time をその場で実行</text>
+      <path class="ln" d="M340 120 L90 120" marker-end="url(#ar)"/>
+      <text class="s" x="100" y="114">toolu_A "running" / toolu_B の結果</text>
+      <text class="s" x="630" y="130">task 1: deliveryFirstSent</text>
+      <text class="s" x="4" y="162">t=2s</text>
+      <path class="ln" d="M90 160 L340 160" marker-end="url(#ar)"/>
+      <text class="s" x="100" y="154">tool_use toolu_W wait（60秒）</text>
+      <text class="s" x="350" y="184">wait を保留（AsyncToolWait.Hold）</text>
+      <text class="s" x="4" y="232">t=30s</text>
+      <path class="ln" d="M620 230 L340 230" marker-end="url(#ar)"/>
+      <text class="s" x="400" y="224">task 1: completed（deliveryResultQueued）</text>
+      <path class="ln" d="M340 270 L90 270" marker-end="url(#ar)"/>
+      <text class="s" x="100" y="258">tool_result toolu_A（最終結果）</text>
+      <text class="s" x="100" y="290">tool_result toolu_W "A result arrived."</text>
+      <text class="s" x="630" y="270">task 1: deliveryResultSent</text>
+      <path class="ln" d="M90 330 L340 330" marker-end="url(#ar)"/>
+      <text class="s" x="100" y="324">テキストの最終回答（呼び出しなし）</text>
+      <text class="s" x="350" y="352">未着の結果なし → Strategy に渡して終了</text>
+    </svg>
+    <figcaption>縦線は参加者、横向きの矢印はメッセージの送受信を表し、上から下へ時間が進む。<code>toolu_A</code> の最終結果は、<code>wait</code> の応答より前に、同じリクエストで送られる。もし t=2s でモデルが <code>wait</code> を呼ばず最終回答を出していたら、Agent は最終回答を Strategy に渡さず、t=30s の最終結果を送って次の応答を待つ。</figcaption>
+  </figure>
+
+  <h3>プロバイダごとのプロトコルの対応</h3>
+  <p>同じ例を OpenAI と Gemini で動かした場合の違いを表に示す。違いはすべて各プロバイダの <code>Session</code> 実装の中にあり、共通ランタイムには <code>AsyncToolNeedsRunningResult()</code>（最初の結果が要るか）と <code>AsyncToolWait</code>（待機の要求か）を通じてだけ現れる。</p>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th>動作</th><th>Claude（Messages API）</th><th>OpenAI（Responses API）</th><th>Gemini（Vertex AI Live API）</th></tr>
+      <tr><td>非同期ツールの宣言</td><td>通常のツール。<code>wait</code> ツール（<code>type: "wait_20261101"</code>）を追加する</td><td>関数ツールに <code>"async": true</code> と必須の文字列引数 <code>task_handle</code> を加える。関数 <code>wait_for_tasks</code> を追加する</td><td>関数宣言に <code>behavior: NON_BLOCKING</code>。他の関数は <code>BLOCKING</code></td></tr>
+      <tr><td>非同期の呼び出しの判別</td><td>非同期に指定したツールの <code>tool_use</code></td><td><code>"async": true</code> を持つ <code>function_call</code>。持たない場合は同期で実行する</td><td>非同期に指定した関数の <code>FunctionCall</code></td></tr>
+      <tr><td>最初の結果（<code>AsyncToolNeedsRunningResult</code>）</td><td><code>status: "running"</code> の <code>tool_result</code>（true）</td><td>なし（false）</td><td>なし（false）</td></tr>
+      <tr><td>t=0s の応答に非同期の呼び出ししかない場合</td><td>最初の結果を送り、モデルが続ける</td><td>モデルのターンが終わる。最終結果ができたら次のリクエストを送る</td><td>モデルは発話を続け、<code>turnComplete</code> でターンが終わる</td></tr>
+      <tr><td>最終結果</td><td>同じ <code>tool_use_id</code> の <code>tool_result</code></td><td>同じ <code>call_id</code> の <code>function_call_output</code>。<code>task_handle</code> はツールに渡す前に引数から除く</td><td>同じ <code>id</code> の <code>FunctionResponse</code> に <code>scheduling</code> を付ける。<code>turnComplete</code> の後に送る</td></tr>
+      <tr><td>待機の要求</td><td><code>wait</code> の呼び出しを保留する</td><td><code>wait_for_tasks(task_handles)</code> の呼び出しを保留し、状態だけを返す（結果はその前の <code>function_call_output</code>）</td><td>待機ツールなし</td></tr>
+      <tr><td>プロバイダからの取り消し</td><td>なし</td><td>なし</td><td><code>toolCallCancellation</code> → <code>Response.CancelledFunctionCalls</code></td></tr>
+    </table></div>
+    <figcaption>列はプロバイダ、行は動作を表す。Gemini の <code>scheduling</code> は INTERRUPT（作業を止めて結果を伝える）、WHEN_IDLE（既定、作業が終わってから伝える）、SILENT（応答せず後で使う。<code>Generate</code> はモデルのターンなしで戻る）の3つ。</figcaption>
+  </figure>
+  <p>Gemini の Live API は WebSocket の接続を保つプロトコルのため、<code>gemini.WithLiveAPI()</code> を指定したクライアントのセッション（<code>LiveSession</code>）は接続を1本持つ。接続は <code>NewSession</code> に渡した context（Agent では最初の <code>Execute</code> の context）が終わるか <code>LiveSession.Close</code> を呼ぶと閉じる。会話の履歴はサーバー側が持つため、<code>LiveSession</code> は JSON 出力、レスポンススキーマ、呼び出しごとの生成オプション、<code>CountToken</code>、履歴を書き換えるミドルウェアを扱わずエラーを返す。応答の形式は既定で AUDIO と出力音声の文字起こしで、文字起こしをテキストとして返す。</p>
+
+  <h3>emulated</h3>
+  <p>emulated では、プロバイダは非同期を知らない。Agent は非同期に指定したツールの呼び出しに、ツールを走らせたうえで task ID を含む通常のツール結果を即座に返し、結果の取得用に3つのツールを追加する。これらのツールの結果は通常のツール結果として送られるため、どのプロバイダでも履歴は有効な形を保つ。task ID は1回の <code>Execute</code> の間だけ有効である。</p>
+  <figure>
+    <svg viewBox="0 0 780 200" role="img" aria-label="emulated でのツール結果と追加ツール">
+      <rect class="n" x="10" y="20" width="200" height="70" rx="8"/>
+      <text class="t" x="22" y="44">モデル</text>
+      <text class="s" x="22" y="64">search_logs を呼ぶ</text><text class="s" x="22" y="80">（通常の呼び出し）</text>
+      <rect class="b" x="290" y="20" width="200" height="70" rx="8"/>
+      <text class="t" x="302" y="44">Agent / asyncRuntime</text>
+      <text class="s" x="302" y="64">task 1 を起動</text>
+      <rect class="n" x="570" y="20" width="200" height="70" rx="8"/>
+      <text class="t" x="582" y="44">ツール結果（即座）</text>
+      <text class="s" x="582" y="64">task_id を含む通常の</text><text class="s" x="582" y="80">ツール結果</text>
+      <path class="ln" d="M210 55 L290 55" marker-end="url(#ar)"/>
+      <path class="ln" d="M490 55 L570 55" marker-end="url(#ar)"/>
+      <rect class="g" x="10" y="120" width="240" height="66" rx="8"/>
+      <text class="t" x="22" y="144">wait_for_tasks</text>
+      <text class="s" x="22" y="164">task_ids, timeout_seconds → 結果を返す</text>
+      <rect class="g" x="270" y="120" width="240" height="66" rx="8"/>
+      <text class="t" x="282" y="144">get_task_status</text>
+      <text class="s" x="282" y="164">task_ids → 待たずに状態と結果を返す</text>
+      <rect class="g" x="530" y="120" width="240" height="66" rx="8"/>
+      <text class="t" x="542" y="144">cancel_task</text>
+      <text class="s" x="542" y="164">task_id → 実行中の呼び出しを止める</text>
+    </svg>
+    <figcaption>上段の箱は参加者とデータ、矢印はデータの受け渡し、下段の緑の箱は Agent が追加するツールを表す。モデルが <code>wait_for_tasks</code> を呼ばずにターンを終えた場合、Agent は次の最終結果を待ち、その結果をテキストのメッセージとして送る（呼び出しにはすでに唯一のツール結果を返しているため）。利用者のツールにこの3つと同じ名前があれば <code>ErrToolNameConflict</code> を返す。</figcaption>
+  </figure>
+
+  <h3>ストリーミング</h3>
+  <p><code>ResponseModeStreaming</code> では、Agent は応答の全体を待たずに、非同期の呼び出しをそのチャンクが届いた時点で共通ランタイムに渡す。呼び出しが届く時点はプロバイダごとに異なる。</p>
+  <figure>
+    <svg viewBox="0 0 780 170" role="img" aria-label="ストリーミングで非同期の呼び出しを開始する時点">
+      <line class="ln" x1="140" y1="145" x2="770" y2="145" marker-end="url(#ar)"/>
+      <text class="s" x="700" y="164">時間</text>
+      <text x="10" y="34">Claude</text>
+      <rect class="n" x="140" y="20" width="630" height="22" rx="4"/>
+      <rect class="o" x="470" y="20" width="12" height="22"/>
+      <text class="s" x="490" y="36">tool_use ブロックの完了で開始</text>
+      <text x="10" y="74">OpenAI</text>
+      <rect class="n" x="140" y="60" width="630" height="22" rx="4"/>
+      <rect class="o" x="300" y="60" width="12" height="22"/>
+      <text class="s" x="320" y="76">response.output_item.done で開始（response.completed より前）</text>
+      <text x="10" y="114">Gemini Live</text>
+      <rect class="n" x="140" y="100" width="630" height="22" rx="4"/>
+      <rect class="o" x="220" y="100" width="12" height="22"/>
+      <text class="s" x="240" y="116">toolCall メッセージの到着で開始（モデルは発話を続ける）</text>
+    </svg>
+    <figcaption>灰色の帯は1回の応答のストリーム、橙の印は非同期の呼び出しを共通ランタイムに渡す時点を表す。非同期の呼び出しがある状態でストリームが途中で失敗した場合、どの結果をプロバイダが記録したか分からないため、<code>Execute</code> はそのエラーを返す。</figcaption>
+  </figure>
+
+  <h3>ミドルウェアとトレース</h3>
+  <p>非同期の呼び出しは、その呼び出しの goroutine の中で、同期の呼び出しと同じ <code>ToolExecRequest</code> を持って <code>ToolMiddleware</code> の連鎖を1回だけ通る。トレースのスパンは Agent のスパンの子になる。これとは別に、共通ランタイムは種類 <code>"async_tool"</code>（<code>AsyncToolEventKind</code>）のイベントを、Agent のスパンに記録する。イベントにはツールの引数と結果を入れない（二重記録と秘密情報の記録を避けるため）。</p>
+  <figure>
+    <svg viewBox="0 0 780 130" role="img" aria-label="非同期の呼び出しとトレースのイベント">
+      <rect class="b" x="10" y="20" width="170" height="44" rx="8"/><text x="22" y="47">started（受け付け）</text>
+      <rect class="b" x="200" y="20" width="170" height="44" rx="8"/><text x="212" y="40">running</text><text class="s" x="212" y="56">（並行数の枠を得た）</text>
+      <rect class="g" x="390" y="20" width="200" height="44" rx="8"/><text class="s" x="402" y="40">completed / failed /</text><text class="s" x="402" y="56">cancelled / timed_out</text>
+      <rect class="g" x="610" y="20" width="160" height="44" rx="8"/><text x="622" y="47">result_delivered</text>
+      <path class="ln" d="M180 42 L200 42" marker-end="url(#ar)"/>
+      <path class="ln" d="M370 42 L390 42" marker-end="url(#ar)"/>
+      <path class="ln" d="M590 42 L610 42" marker-end="url(#ar)"/>
+      <rect class="n" x="200" y="80" width="390" height="40" rx="8"/>
+      <text class="s" x="212" y="104">ToolMiddleware の連鎖 → Tool.Run（running と終了の間に1回）</text>
+      <rect class="o" x="610" y="80" width="160" height="40" rx="8"/><text x="622" y="105">wait（待機に応答）</text>
+    </svg>
+    <figcaption>上段の箱は1件の呼び出しについて記録されるイベントを順に並べたもの、矢印は発生順を表す。<code>wait</code> は待機の要求1件ごとに記録する。同じイベントを debug レベルでログにも出す。</figcaption>
+  </figure>
+
+  <h3>終了・キャンセルと資源の所有</h3>
+  <p>共通ランタイムは、自分が起動した goroutine をすべて所有する。呼び出しごとの context は、その呼び出しを走らせる goroutine の中で作り、<code>defer</code> でキャンセルする。外から止めるときは、呼び出しごとの停止用チャネルを閉じる（<code>requestStop</code>）。<code>Execute</code> の終了時は次の順で後始末をする。</p>
+  <figure>
+    <svg viewBox="0 0 780 120" role="img" aria-label="Execute の終了時の後始末の順序">
+      <rect class="n" x="10" y="30" width="140" height="60" rx="8"/><text class="s" x="20" y="54">Execute の終了</text><text class="s" x="20" y="72">（正常・エラー・ctx）</text>
+      <rect class="b" x="175" y="30" width="140" height="60" rx="8"/><text class="s" x="185" y="54">実行中の全呼び出しに</text><text class="s" x="185" y="72">requestStop</text>
+      <rect class="b" x="340" y="30" width="140" height="60" rx="8"/><text class="s" x="350" y="54">全 goroutine の</text><text class="s" x="350" y="72">終了を待つ（wg）</text>
+      <rect class="o" x="505" y="30" width="125" height="60" rx="8"/><text class="s" x="515" y="54">未送信の結果を</text><text class="s" x="515" y="72">履歴に追記</text>
+      <rect class="g" x="655" y="30" width="115" height="60" rx="8"/><text class="s" x="665" y="54">履歴を保存</text><text class="s" x="665" y="72">（ctx と切り離す）</text>
+      <path class="ln" d="M150 60 L175 60" marker-end="url(#ar)"/>
+      <path class="ln" d="M315 60 L340 60" marker-end="url(#ar)"/>
+      <path class="ln" d="M480 60 L505 60" marker-end="url(#ar)"/>
+      <path class="ln" d="M630 60 L655 60" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>箱は後始末の手順、矢印は実行順を表す。止めた呼び出しの結果は「途中で止まり結果は不明」という失敗の結果になる。履歴の保存は、<code>Execute</code> の context がキャンセル済みでも行えるよう、<code>context.WithoutCancel</code> で行う。emulated では呼び出しがすでに唯一の結果を受け取っているため、履歴には何も追記しない。</figcaption>
+  </figure>
+
+  <h3>履歴、保存、復元</h3>
+  <p>履歴の形式（<code>History</code> / <code>Message</code> / <code>MessageContent</code>）は変えず、<code>ToolResponseContent</code> に真偽値 <code>Running</code>（JSON では <code>"running"</code>、false なら省略）を1つ足す。これは Claude の <code>status: "running"</code> の結果を、別プロバイダの形式や保存・復元を経ても区別するためである。1つの呼び出し ID に対し、履歴には「<code>Running</code> が true の結果 0〜1件」と「最終結果 0〜1件」が、この順で入る。</p>
+  <p>復元した履歴（<code>WithHistory</code> または <code>HistoryRepository</code>）からセッションを作るとき、非同期ツールが有効なら、最終結果のない呼び出し（最新の結果の <code>Running</code> が true、または結果が1件もない）すべてに、「処理が終了したため結果は不明」という失敗の結果を追記する。<strong>ツールは再実行しない。</strong></p>
+  <figure>
+    <svg viewBox="0 0 780 230" role="img" aria-label="復元時の履歴の変化">
+      <text class="t" x="10" y="20">保存された履歴（Execute の途中でプロセスが終了）</text>
+      <rect class="n" x="10" y="32" width="170" height="50" rx="6"/><text class="s" x="18" y="52">assistant: tool_call</text><text class="s" x="18" y="70">toolu_A search_logs</text>
+      <rect class="o" x="195" y="32" width="190" height="50" rx="6"/><text class="s" x="203" y="52">tool: toolu_A</text><text class="s" x="203" y="70">Running: true</text>
+      <rect class="n" x="400" y="32" width="170" height="50" rx="6"/><text class="s" x="408" y="52">assistant: tool_call</text><text class="s" x="408" y="70">toolu_W wait</text>
+      <text class="s" x="585" y="62">（toolu_W は結果なし）</text>
+      <path class="ln" d="M380 100 L380 130" marker-end="url(#ar)"/>
+      <text class="s" x="390" y="122">復元時に追記（再実行なし）</text>
+      <text class="t" x="10" y="152">復元後に最初に送る入力</text>
+      <rect class="r" x="10" y="164" width="360" height="50" rx="6"/><text class="s" x="18" y="184">tool: toolu_A（失敗）</text><text class="s" x="18" y="202">"The process that ran this tool call ended ... unknown."</text>
+      <rect class="r" x="390" y="164" width="360" height="50" rx="6"/><text class="s" x="398" y="184">tool: toolu_W（失敗）</text><text class="s" x="398" y="202">同じ文言</text>
+    </svg>
+    <figcaption>箱は履歴中のメッセージ内容1件、矢印は復元時の処理を表す。橙は <code>Running</code> が true の結果、赤は追記する失敗の結果である。OpenAI と Gemini では <code>Running</code> が true の結果が存在せず、「結果が1件もない」呼び出しとして同じ扱いになる。</figcaption>
+  </figure>
+  <p>compacter ミドルウェアは履歴の前半を要約に置き換える。要約する範囲に、最終結果がまだその範囲内にない呼び出しが含まれる場合、要約の境界をその呼び出しより前に動かす（<code>keepUnresolvedCalls</code>）。こうしないと、後から届く最終結果が、プロバイダから見えない呼び出しを参照してしまう。</p>
+  <figure>
+    <svg viewBox="0 0 780 120" role="img" aria-label="compacter の要約の境界の移動">
+      <rect class="n" x="10" y="30" width="100" height="40" rx="6"/><text class="s" x="18" y="55">msg 1〜4</text>
+      <rect class="o" x="120" y="30" width="150" height="40" rx="6"/><text class="s" x="128" y="48">msg 5 tool_call A</text><text class="s" x="128" y="63">（最終結果は msg 9）</text>
+      <rect class="n" x="280" y="30" width="100" height="40" rx="6"/><text class="s" x="288" y="55">msg 6〜7</text>
+      <rect class="n" x="390" y="30" width="100" height="40" rx="6"/><text class="s" x="398" y="55">msg 8</text>
+      <rect class="n" x="500" y="30" width="150" height="40" rx="6"/><text class="s" x="508" y="55">msg 9 tool A 最終結果</text>
+      <path class="dl" d="M385 20 L385 80"/><text class="s" x="340" y="98">本来の境界（msg 7 の後）</text>
+      <path class="ln" d="M115 20 L115 80"/><text class="s" x="60" y="112">移動後の境界（msg 4 の後）</text>
+    </svg>
+    <figcaption>箱は履歴のメッセージ、縦線は要約する範囲の終わりを表す。境界より左が要約される。呼び出し A の最終結果が境界の右にあるため、境界を A の前まで戻す。</figcaption>
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2 id="s3">3. 設計判断 (Design Decisions)</h2>
+  <ul>
+    <li><strong>プロバイダとの接点の形</strong> — 採用: 任意実装のインターフェース <code>AsyncToolClient</code> と <code>AsyncToolSession</code> / 却下: <code>LLMClient</code> や <code>Session</code> へのメソッド追加（サードパーティの実装がすべてコンパイルできなくなるため。R13）。</li>
+    <li><strong>auto の判定材料</strong> — 採用: クライアントが報告する対応の有無だけ / 却下: リクエストを試してエラーなら emulated に切り替える（ツールが副作用を起こした後で切り替えると、同じ呼び出しが2回実行されうるため）。</li>
+    <li><strong>OpenAI と Gemini のネイティブ化</strong> — 採用: 明示的な有効化（<code>WithNativeAsyncTools(true)</code>）だけ / 却下: モデル名からの推定（モデル名と対応の対応表を gollem が保守することになり、外れるとリクエストが拒否されるため）、Responses API・Live API への自動切り替え（利用者の請求、データ保持、ストリーミングの形が変わるため）。</li>
+    <li><strong>実行の状態と配信の状態</strong> — 採用: 1件の <code>asyncTask</code> に別々の2つの状態を持たせる / 却下: 1つの状態に配信を含める（「完了したがまだ送れない」状態と各終了状態の組み合わせが増え、二重送信の防止が読み取りにくくなるため）。</li>
+    <li><strong>最初の結果が要るかの表し方</strong> — 採用: <code>AsyncToolSession.AsyncToolNeedsRunningResult()</code> / 却下: 共通ランタイムでのプロバイダ名による分岐（共通ランタイムがプロバイダを知ることになるため）。</li>
+    <li><strong>モデルのターン終了時に未着の結果がある場合</strong> — 採用: Strategy に渡さず、次の最終結果を待って送る / 却下: そのまま Strategy に渡す（結果を見ないまま最終回答になり、OpenAI と Gemini では呼び出しが未解決のまま履歴に残るため）。</li>
+    <li><strong>呼び出しごとの context の作り方</strong> — 採用: 呼び出しを走らせる goroutine の中で作り <code>defer</code> でキャンセルし、外からは停止用チャネルで止める / 却下: 起動側で作ってキャンセル関数を保持する（キャンセル漏れの経路ができ、gosec が検出するため）。</li>
+    <li><strong>復元時の未完了の呼び出し</strong> — 採用: 結果不明の失敗として記録する / 却下: 再実行（副作用のあるツールを二重に実行しうるため。制約事項）。</li>
+    <li><strong>新しい名前</strong> — 公開する名前は、プロバイダの公式仕様の語（async、wait、running、scheduling、cancellation）と、ユーザーが指示した語（native、emulated、auto、disabled）だけから作る: <code>AsyncToolMode*</code>、<code>WithAsyncTools</code>、<code>WithAsyncToolMode</code>、<code>WithAsyncToolMaxConcurrency</code>、<code>WithAsyncToolTimeout</code>、<code>WithAsyncToolMaxWait</code>、<code>AsyncToolClient</code>、<code>AsyncToolSession</code>、<code>FunctionResponse.Running</code>、<code>Response.CancelledFunctionCalls</code>。</li>
+    <li><strong>examples での設定値の読み込み</strong> — 採用: <code>github.com/urfave/cli/v3</code> で API キーなどの環境変数を読む / 却下: 他の examples と同じ <code>os.Getenv</code>（CLAUDE.md の「テスト以外で <code>os.Getenv</code> を使わない」に反するため）。下の要判断を参照。</li>
+  </ul>
+  <div class="decide">
+    <strong>examples/async_tools のために urfave/cli/v3 をルートの go.mod に追加するか</strong>
+    <ul>
+      <li><strong>案A: 追加する</strong> — <code>github.com/urfave/cli/v3</code> を go.mod の直接依存に加え、例で環境変数を読む。採用した場合: CLAUDE.md の規約を守れる。gollem を import する利用者の go.sum に1件増えるが、ビルドされるコードには入らない。</li>
+      <li><strong>案B: 追加しない</strong> — 他の examples と同じく <code>os.Getenv</code> で読む。採用した場合: 依存は増えないが、新しく書くコードが CLAUDE.md の規約に反する。</li>
+    </ul>
+    <p>推奨: 案A — 新規のコードで規約違反を増やさないため。本文（3章のこの項目、6章の <code>examples/async_tools</code> の箱、5章の外的インターフェース）は案Aを前提にしている。</p>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2 id="s4">4. テスト計画 (Test Plan)</h2>
+  <p>実 API に依存しない決定的なテストを中心にする。ツールは開始と終了をテストから操作できる（チャネルで止める）ものを使い、時刻や sleep に依存しない。プロバイダの検証は、各 SDK を本物のまま使い、HTTP（Claude、OpenAI）または WebSocket（Gemini Live）のサーバーを偽物にして、送られた JSON を確認する。次の図は、要件ごとにどのテストで何を検証するかを示す。</p>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th>要求・振る舞い</th><th>共通ランタイムと Agent<br><code>async_*_test.go</code></th><th>プロバイダ（偽サーバー）<br><code>llm/*/async_tool_test.go</code>、<code>llm/gemini/live_test.go</code></th><th>その他<br>compacter・実 API・CI</th></tr>
+      <tr><td><strong>R1</strong> モードの選択</td><td><span class="chip ok">T1 auto→native</span><span class="chip ok">T2 auto→emulated</span><span class="chip err">T3 native 非対応</span><span class="chip edge">T4 disabled</span><span class="chip err">T5 未知の名前</span></td><td><span class="chip ok">T6 判定条件</span></td><td>―</td></tr>
+      <tr><td><strong>R2</strong> 共通ランタイム</td><td><span class="chip edge">T7 並行数の上限</span><span class="chip err">T8 タイムアウト</span><span class="chip err">T9 panic</span><span class="chip err">T10 ツールのエラー</span></td><td>―</td><td>―</td></tr>
+      <tr><td><strong>R3</strong> 結果の配信</td><td><span class="chip ok">T11 待機の保留</span><span class="chip edge">T12 推論中に完了</span><span class="chip edge">T13 最初の結果より先に完了</span><span class="chip ok">T14 ターン終了時の待機</span><span class="chip edge">T15 待機の上限</span></td><td><span class="chip ok">T16 受け入れシナリオ×3</span></td><td>―</td></tr>
+      <tr><td><strong>R4</strong> Claude</td><td>―</td><td><span class="chip ok">T17 running と wait</span><span class="chip err">T18 wait の名前衝突</span><span class="chip ok">T19 Models API</span></td><td><span class="chip ok">T20 実 API（任意）</span></td></tr>
+      <tr><td><strong>R5</strong> OpenAI</td><td>―</td><td><span class="chip ok">T21 async 宣言と出力</span><span class="chip edge">T22 同期での呼び出し</span><span class="chip err">T23 Chat Completions</span></td><td><span class="chip ok">T20 実 API（任意）</span></td></tr>
+      <tr><td><strong>R6</strong> Gemini</td><td>―</td><td><span class="chip ok">T24 behavior と scheduling</span><span class="chip edge">T25 SILENT</span><span class="chip ok">T26 取り消し</span><span class="chip err">T27 GenerateContent に Live 専用フィールドなし</span><span class="chip err">T28 未対応の操作</span></td><td><span class="chip ok">T20 実 API（任意）</span></td></tr>
+      <tr><td><strong>R7</strong> emulated</td><td><span class="chip ok">T29 3ツールの動作</span><span class="chip err">T30 名前衝突</span><span class="chip edge">T31 ターン終了時のテキスト</span></td><td>―</td><td>―</td></tr>
+      <tr><td><strong>R8</strong> ストリーミング</td><td><span class="chip ok">T32 チャンク到着で開始</span><span class="chip err">T33 ストリームの失敗</span></td><td><span class="chip ok">T16 受け入れシナリオ×3</span></td><td>―</td></tr>
+      <tr><td><strong>R9</strong> 履歴と永続化</td><td><span class="chip ok">T34 終了時の記録と保存</span><span class="chip ok">T35 復元で再実行なし</span><span class="chip edge">T36 旧形式の履歴</span></td><td><span class="chip ok">T37 running の往復</span></td><td><span class="chip ok">T38 compacter の境界</span></td></tr>
+      <tr><td><strong>R10</strong> ミドルウェアとトレース</td><td><span class="chip ok">T39 連鎖を1回通る</span><span class="chip ok">T40 イベント</span></td><td>―</td><td>―</td></tr>
+      <tr><td><strong>R11</strong> 例とドキュメント</td><td>―</td><td>―</td><td><span class="chip ok">T41 例のビルド</span></td></tr>
+      <tr><td><strong>R12</strong> キャンセルと資源</td><td><span class="chip ok">T42 ctx キャンセル</span><span class="chip edge">T43 goroutine が残らない</span></td><td><span class="chip ok">T44 Live 接続を閉じる</span></td><td><span class="chip ok">T45 -race</span></td></tr>
+      <tr><td><strong>R13</strong> 互換性</td><td><span class="chip ok">T46 指定なしで不変</span><span class="chip ok">T47 未実装クライアント</span></td><td>―</td><td>―</td></tr>
+      <tr><td><strong>R14</strong> 検証</td><td>―</td><td>―</td><td><span class="chip ok">T48 静的検査一式</span></td></tr>
+    </table></div>
+    <figcaption>行は要求、列はテストの置き場所、セルのラベルは検証項目を表す。<span class="chip ok">正常系</span><span class="chip edge">境界値</span><span class="chip err">異常系</span>。「―」はそこでは検証しないことを表す。検証しない要求はない。T16 は R3 と R8 の両方を検証し、T20 は環境変数（<code>ANTHROPIC_API_KEY</code>、<code>OPENAI_API_KEY</code>、<code>GEMINI_PROJECT_ID</code> / <code>GEMINI_LOCATION</code> と、非同期対応モデルの指定）がない場合はスキップする。スキップした実 API の検証は、確認済みと報告しない。</figcaption>
+  </figure>
+  <details><summary>各検証項目の内容（48件）</summary>
+    <ul class="tasks">
+      <li class="task todo"><strong>T1</strong> mode auto、クライアントが <code>NativeAsyncTools</code> で true を返す → native で実行され、セッションに <code>WithSessionAsyncTools</code> が渡る</li>
+      <li class="task todo"><strong>T2</strong> mode auto、クライアントが <code>AsyncToolClient</code> を実装しない、または false を返す → emulated で実行される</li>
+      <li class="task todo"><strong>T3</strong> mode native、クライアントが非対応 → <code>Execute</code> が <code>ErrAsyncToolUnsupported</code> を返し、ツールは実行されない。<code>NativeAsyncTools</code> がエラーを返す → <code>Execute</code> がそのエラーを返す</li>
+      <li class="task todo"><strong>T4</strong> mode disabled（名前は指定）→ すべて同期で実行され、追加ツールもない</li>
+      <li class="task todo"><strong>T5</strong> <code>WithAsyncTools</code> にどのツールにもない名前 → <code>Execute</code> がエラーを返す</li>
+      <li class="task todo"><strong>T6</strong> 各クライアントの組み合わせ（Claude の Models API の値と上書き、Vertex の有効化、OpenAI の Responses API と有効化、Gemini の Live API と有効化）→ 2章の表のとおりに true / false になる</li>
+      <li class="task todo"><strong>T7</strong> 上限2で3件を同時に呼ぶ → 3件目は2件のどちらかが終わるまで pending のまま</li>
+      <li class="task todo"><strong>T8</strong> タイムアウトを超えて返らないツール → timed_out の失敗結果がモデルに届き、ツールの context がキャンセルされる</li>
+      <li class="task todo"><strong>T9</strong> panic するツール → failed の結果になり、Agent は続行する</li>
+      <li class="task todo"><strong>T10</strong> エラーを返すツール → エラーの結果（Claude では is_error）として届く</li>
+      <li class="task todo"><strong>T11</strong> 待機の要求、その後に完了 → 最終結果が待機への応答より前に、同じリクエストで送られる</li>
+      <li class="task todo"><strong>T12</strong> モデルの推論中に完了 → 次のリクエストに1回だけ含まれる</li>
+      <li class="task todo"><strong>T13</strong> 最初の結果を送る前に完了（Claude）→ <code>Running</code> が true の結果は送られず、最終結果だけが送られる</li>
+      <li class="task todo"><strong>T14</strong> 実行中の呼び出しが残ったままモデルが最終回答 → Strategy に渡らず、完了後に最終結果を送って次の応答を待つ</li>
+      <li class="task todo"><strong>T15</strong> 待機中に <code>WithAsyncToolMaxWait</code> または要求された timeout が経過 → 「まだ実行中」の応答が返り、呼び出しは続行する</li>
+      <li class="task todo"><strong>T16</strong> 受け入れシナリオ（非同期1件と同期1件を同時に呼び、待機し、最終回答）を Claude・OpenAI・Gemini Live で、ブロッキングとストリーミングの両方 → 偽サーバーが受け取る JSON が各プロバイダの公式仕様どおりで、最終回答が Strategy に渡る</li>
+      <li class="task todo"><strong>T17</strong> Claude → 非同期の <code>tool_use</code> に <code>status: "running"</code> の <code>tool_result</code>、<code>wait</code> ツールが履歴に running の結果がある間は宣言され続ける、<code>wait</code> への応答が推奨の文言</li>
+      <li class="task todo"><strong>T18</strong> Claude で利用者のツール名が <code>wait</code> → <code>ErrToolNameConflict</code></li>
+      <li class="task todo"><strong>T19</strong> Models API が <code>supported: false</code> を返す、または問い合わせが失敗 → それぞれ false、エラー</li>
+      <li class="task todo"><strong>T20</strong> 環境変数があるとき実 API で T16 と同じシナリオ → 最終回答に非同期ツールの結果が反映される。環境変数がなければスキップ</li>
+      <li class="task todo"><strong>T21</strong> OpenAI → 非同期ツールに <code>"async": true</code> と必須の <code>task_handle</code>、<code>wait_for_tasks</code> の宣言、ツールに渡る引数から <code>task_handle</code> が除かれる、<code>wait_for_tasks</code> の応答が状態だけ</li>
+      <li class="task todo"><strong>T22</strong> OpenAI で非同期ツールが <code>"async"</code> なしで呼ばれる → 同期で実行される</li>
+      <li class="task todo"><strong>T23</strong> OpenAI の Chat Completions で <code>WithNativeAsyncTools(true)</code> → <code>NativeAsyncTools</code> は false。リクエストに async のフィールドがない</li>
+      <li class="task todo"><strong>T24</strong> Gemini Live → 非同期の関数が <code>NON_BLOCKING</code>、他が <code>BLOCKING</code>、最終結果が <code>turnComplete</code> の後に既定の <code>WHEN_IDLE</code> 付きで送られる。非同期ツールのないセッションは <code>behavior</code> を送らない</li>
+      <li class="task todo"><strong>T25</strong> scheduling SILENT → <code>Generate</code> がモデルのターンを待たずに戻る</li>
+      <li class="task todo"><strong>T26</strong> サーバーが <code>toolCallCancellation</code> を送る → 該当する呼び出しの context がキャンセルされ、結果は送られない</li>
+      <li class="task todo"><strong>T27</strong> <code>WithLiveAPI</code> なしの Gemini → GenerateContent のリクエストに <code>behavior</code> と <code>scheduling</code> がない</li>
+      <li class="task todo"><strong>T28</strong> <code>LiveSession</code> で JSON 出力、レスポンススキーマ、呼び出しごとの生成オプション、<code>CountToken</code> → それぞれエラー</li>
+      <li class="task todo"><strong>T29</strong> emulated → 非同期ツールが task ID を即座に返し、<code>wait_for_tasks</code> / <code>get_task_status</code> / <code>cancel_task</code> がそれぞれ結果、状態、停止を返す。未知の task ID はエラーの情報を返す</li>
+      <li class="task todo"><strong>T30</strong> emulated で利用者のツール名が3ツールのいずれか → <code>ErrToolNameConflict</code></li>
+      <li class="task todo"><strong>T31</strong> emulated で実行中のままモデルが最終回答 → 完了後に結果がテキストのメッセージで送られる</li>
+      <li class="task todo"><strong>T32</strong> ストリーミングで非同期の呼び出しのチャンクが届く → 応答の残りが届く前にツールが開始している</li>
+      <li class="task todo"><strong>T33</strong> 非同期の呼び出しがある状態でストリームが失敗 → <code>Execute</code> がエラーを返し、goroutine は残らない</li>
+      <li class="task todo"><strong>T34</strong> 実行中のまま <code>Execute</code> が終了 → 「結果は不明」の失敗結果が履歴に追記され、キャンセル済みの ctx でも <code>HistoryRepository</code> に保存される</li>
+      <li class="task todo"><strong>T35</strong> <code>Running</code> が true の結果を含む履歴、結果のない呼び出しを含む履歴から再開 → 失敗の結果が追記され、ツールの実行回数は増えない</li>
+      <li class="task todo"><strong>T36</strong> <code>running</code> フィールドのない既存の履歴 JSON → そのまま読み込め、動作が変わらない</li>
+      <li class="task todo"><strong>T37</strong> Claude の running の結果を履歴に変換し、再びリクエストに変換 → <code>status: "running"</code> が保たれる</li>
+      <li class="task todo"><strong>T38</strong> 最終結果が要約範囲の外にある呼び出しを含む履歴を compacter が要約 → 境界がその呼び出しの前に移る</li>
+      <li class="task todo"><strong>T39</strong> 記録用の <code>ToolMiddleware</code> を付けて非同期ツールを呼ぶ → 1回だけ通り、<code>ToolExecRequest</code> が同期の場合と同じ</li>
+      <li class="task todo"><strong>T40</strong> トレースを記録 → started、running、completed、result_delivered、wait のイベントがこの順で記録され、引数と結果を含まない</li>
+      <li class="task todo"><strong>T41</strong> <code>go vet ./...</code> が <code>examples/async_tools</code> を含めて通る</li>
+      <li class="task todo"><strong>T42</strong> 実行中に <code>Execute</code> の ctx をキャンセル → ツールの ctx がキャンセルされ、<code>Execute</code> は全 goroutine の終了後に戻る</li>
+      <li class="task todo"><strong>T43</strong> ctx を無視して返らないツールとタイムアウト → <code>Execute</code> の戻り後に、そのツール以外の goroutine が残らない（ツールの戻りを待つ間も戻り値は失敗の結果）</li>
+      <li class="task todo"><strong>T44</strong> <code>NewSession</code> の ctx の終了、<code>LiveSession.Close</code> → WebSocket の接続が閉じる</li>
+      <li class="task todo"><strong>T45</strong> <code>go test -race ./...</code> → 競合なし</li>
+      <li class="task todo"><strong>T46</strong> <code>WithAsyncTools</code> を使わない既存のテスト → すべて変更なしで通る</li>
+      <li class="task todo"><strong>T47</strong> <code>AsyncToolClient</code> を実装しない <code>LLMClient</code> のモックで auto → emulated で動作する</li>
+      <li class="task todo"><strong>T48</strong> <code>gofmt</code>、<code>go vet</code>、<code>golangci-lint run ./...</code>、<code>gosec -quiet ./...</code> → 今回の変更による指摘なし</li>
+    </ul>
+  </details>
+
+  <!-- ============================================================ -->
+  <h2 id="s5">5. インターフェースとスキーマの定義 (Interfaces and Schemas)</h2>
+
+  <h3>永続化スキーマとマイグレーション</h3>
+  <p>保存される履歴（<code>History</code> の JSON）の <code>ToolResponseContent</code> に1フィールドを追加する。</p>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th></th><th>変更前</th><th>変更後</th></tr>
+      <tr><td><code>ToolResponseContent</code> の JSON</td><td><code>tool_call_id</code>、<code>name</code>、<code>response</code>、<code>is_error</code></td><td>左に加えて <code>"running": bool</code>（<code>omitempty</code>。false なら出力しない）</td></tr>
+      <tr><td><code>HistoryVersion</code></td><td>4</td><td>4（変更しない。下の要判断を参照）</td></tr>
+    </table></div>
+    <figcaption>行は保存形式の項目、列は変更前後を表す。</figcaption>
+  </figure>
+  <p>既存データ: <code>running</code> のない既存の履歴はそのまま読める（false と同じ）。<code>running</code> が書かれるのは、Claude のネイティブ実行で、<code>Execute</code> の途中の履歴（<code>HistoryRepository</code> への途中保存）だけである。<code>Execute</code> が正常に終われば、同じ呼び出しの最終結果が後ろに必ず入る。ロールバック: 変更前の gollem でも JSON の読み込み自体は成功する（未知のフィールドは無視される）が、<code>running</code> が true の結果を最終結果として扱うため、その履歴から Claude に送ると1つの <code>tool_use_id</code> に結果が2件になり、API がリクエストを拒否しうる。</p>
+  <div class="decide">
+    <strong><code>ToolResponseContent.Running</code> の追加に合わせて <code>HistoryVersion</code> を上げるか</strong>
+    <ul>
+      <li><strong>案A: 上げない（4のまま）</strong> — 採用した場合: 既存の保存済み履歴はすべてそのまま読める。旧版の gollem に戻した場合だけ、Claude のネイティブ実行の途中で保存された履歴が API に拒否されうる。</li>
+      <li><strong>案B: 5に上げる</strong> — 採用した場合: <code>Load</code> はバージョンの完全一致を要求する（<code>history.go</code> の <code>ErrHistoryVersionMismatch</code>）ため、非同期ツールを使っていない利用者も含め、既存のすべての保存済み履歴が読み込めなくなる。旧版は新しい履歴を明示的なエラーで拒否する。</li>
+    </ul>
+    <p>推奨: 案A — 影響を受けるのは「Claude のネイティブ実行中に保存し、かつ旧版に戻す」場合だけで、案Bはすべての利用者の保存済み履歴を読めなくするため。この節の表と本文、2章「履歴、保存、復元」は案Aを前提にしている。</p>
+  </div>
+
+  <h3>外的インターフェース</h3>
+  <p><strong>プロバイダへ送るリクエストの形</strong>（各プロバイダの公式仕様の名前をそのまま使う。gollem が独自に定義するのは OpenAI の <code>task_handle</code> と <code>wait_for_tasks</code>、および emulated の3ツールだけ）:</p>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th>対象</th><th>名前と形</th><th>送る条件</th></tr>
+      <tr><td>Claude ツール宣言</td><td><code>{"type": "wait_20261101", "name": "wait"}</code></td><td>native で非同期ツールがあるとき、または履歴に running の結果があるとき（API の要求）</td></tr>
+      <tr><td>Claude ツール結果</td><td><code>tool_result</code> に <code>"status": "running"</code>（SDK の追加フィールドで送る）</td><td>非同期の呼び出しの最初の結果</td></tr>
+      <tr><td>Claude <code>wait</code> への応答</td><td>"A result arrived." / "No news. The wait ended after N seconds." / "No call is running."</td><td>待機の要求への応答</td></tr>
+      <tr><td>OpenAI 関数ツール</td><td><code>"async": true</code>、引数 <code>task_handle</code>（string、必須、"model が選ぶ識別子"）</td><td>Responses API で native の非同期ツール</td></tr>
+      <tr><td>OpenAI 関数 <code>wait_for_tasks</code></td><td>引数 <code>task_handles</code>（string の配列、必須）。応答 <code>status</code>、<code>completed_task_handles</code>、<code>pending_task_handles</code>、<code>unknown_task_handles</code></td><td>Responses API で native の非同期ツールがあるとき</td></tr>
+      <tr><td>Gemini 関数宣言</td><td><code>behavior</code>: <code>NON_BLOCKING</code> / <code>BLOCKING</code></td><td>Live API で native の非同期ツールがあるとき。それ以外は送らない</td></tr>
+      <tr><td>Gemini 関数の結果</td><td><code>FunctionResponse.scheduling</code>: <code>INTERRUPT</code> / <code>WHEN_IDLE</code> / <code>SILENT</code></td><td>Live API で非同期の呼び出しの最終結果</td></tr>
+      <tr><td>emulated の追加ツール</td><td><code>wait_for_tasks(task_ids: string[], timeout_seconds?: number)</code>、<code>get_task_status(task_ids: string[])</code>、<code>cancel_task(task_id: string)</code></td><td>mode が emulated に決まったとき</td></tr>
+    </table></div>
+    <figcaption>行はプロバイダへ送る形1種類に対応する。</figcaption>
+  </figure>
+  <p><strong>設定項目</strong>（すべて Go の関数オプション。環境変数と CLI フラグは追加しない。ただし <code>examples/async_tools</code> は urfave/cli/v3 で <code>ANTHROPIC_API_KEY</code>、<code>OPENAI_API_KEY</code>、<code>GEMINI_PROJECT_ID</code>、<code>GEMINI_LOCATION</code> を読む）:</p>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th>オプション</th><th>型</th><th>既定値</th></tr>
+      <tr><td><code>gollem.WithAsyncTools(names ...string)</code></td><td><code>Option</code></td><td>なし（指定しなければ非同期のツールはない）</td></tr>
+      <tr><td><code>gollem.WithAsyncToolMode(AsyncToolMode)</code></td><td><code>Option</code></td><td><code>WithAsyncTools</code> があれば <code>AsyncToolModeAuto</code></td></tr>
+      <tr><td><code>gollem.WithAsyncToolMaxConcurrency(int)</code></td><td><code>Option</code></td><td><code>DefaultAsyncToolMaxConcurrency</code> = 8</td></tr>
+      <tr><td><code>gollem.WithAsyncToolTimeout(time.Duration)</code></td><td><code>Option</code></td><td>上限なし（<code>Execute</code> の ctx だけ）</td></tr>
+      <tr><td><code>gollem.WithAsyncToolMaxWait(time.Duration)</code></td><td><code>Option</code></td><td><code>DefaultAsyncToolMaxWait</code> = 10分</td></tr>
+      <tr><td><code>claude.WithNativeAsyncTools(bool)</code> / <code>claude.WithVertexNativeAsyncTools(bool)</code></td><td><code>Option</code> / <code>VertexOption</code></td><td>Models API で判定 / false</td></tr>
+      <tr><td><code>openai.WithNativeAsyncTools(bool)</code></td><td><code>Option</code></td><td>false</td></tr>
+      <tr><td><code>gemini.WithLiveAPI()</code>、<code>gemini.WithNativeAsyncTools(bool)</code>、<code>gemini.WithLiveResponseModality(genai.Modality)</code>、<code>gemini.WithFunctionResponseScheduling(genai.FunctionResponseScheduling)</code></td><td><code>Option</code></td><td>無効 / false / <code>AUDIO</code>（文字起こし付き）/ <code>WHEN_IDLE</code></td></tr>
+    </table></div>
+    <figcaption>行はオプション1つに対応する。</figcaption>
+  </figure>
+  <p><strong>外部サービスと権限</strong>: Claude の判定は Models API（<code>GET /v1/models/{model}</code>）を読むため、API キーにモデル情報の読み取りが許可されている必要がある。Gemini の Live API は Vertex AI の既存の認証（Application Default Credentials）をそのまま使い、新しい権限は要らない。</p>
+
+  <h3>重要な公開シグネチャ</h3>
+  <p>サードパーティの <code>LLMClient</code> 実装が依存しうる境界だけを示す。どれも実装は任意で、実装しなければ emulated になる。</p>
+<pre><code>// 追加（任意実装）
+type AsyncToolClient interface {
+    NativeAsyncTools(ctx context.Context) (bool, error)
+}
+type AsyncToolSession interface {
+    Session
+    IsAsyncToolCall(call *FunctionCall) bool
+    AsyncToolWait(call *FunctionCall, resp *Response) *AsyncToolWait
+    AsyncToolWaitResult(wait *AsyncToolWait, result AsyncToolWaitResult) FunctionResponse
+    AsyncToolNeedsRunningResult() bool
+}
+
+// 既存の型へのフィールド追加（ゼロ値で従来どおり）
+FunctionResponse.Running bool
+Response.CancelledFunctionCalls []string
+ContentResponse.CancelledFunctionCalls []string
+ToolResponseContent.Running bool
+
+// SessionOption の追加（クライアント実装が読む）
+func WithSessionAsyncTools(names ...string) SessionOption
+func (c *SessionConfig) AsyncTools() []string
+func (c *SessionConfig) IsAsyncTool(name string) bool</code></pre>
+  <p>変更前: これらはすべて存在しない。<code>LLMClient</code>、<code>Session</code>、<code>Tool</code>、<code>ToolSet</code> のメソッドは変更しない。</p>
+
+  <!-- ============================================================ -->
+  <h2 id="s6">6. 実装計画 (Implementation Plan)</h2>
+  <p>変更の中心はルートパッケージの共通ランタイム（<code>async_runtime.go</code>）と Agent のループ（<code>gollem.go</code>、<code>async_agent.go</code>）で、各プロバイダのパッケージはルートパッケージの任意インターフェースだけに依存する。</p>
+  <figure>
+    <svg viewBox="0 0 780 470" role="img" aria-label="変更するファイルと変更の要点">
+      <text class="s" x="10" y="16">凡例:</text>
+      <rect class="g" x="50" y="6" width="14" height="12"/><text class="s" x="70" y="16">新規</text>
+      <rect class="b" x="110" y="6" width="14" height="12"/><text class="s" x="130" y="16">変更</text>
+
+      <rect class="g" x="10" y="30" width="245" height="74" rx="6"/>
+      <text class="t" x="18" y="48">async_tool.go</text>
+      <text class="s" x="18" y="66">モード、オプション、任意インターフェース、</text>
+      <text class="s" x="18" y="82">AsyncToolEvent</text>
+      <rect class="g" x="267" y="30" width="245" height="74" rx="6"/>
+      <text class="t" x="275" y="48">async_runtime.go</text>
+      <text class="s" x="275" y="66">asyncTask の2つの状態、並行数、</text>
+      <text class="s" x="275" y="82">タイムアウト、goroutine の所有</text>
+      <rect class="g" x="524" y="30" width="246" height="74" rx="6"/>
+      <text class="t" x="532" y="48" font-size="11.5">async_agent.go・async_emulation.go</text>
+      <text class="s" x="532" y="66">モード決定、配信、待機、終了時の記録、</text>
+      <text class="s" x="532" y="82">復元時の失敗結果 / emulated の3ツール</text>
+
+      <rect class="b" x="10" y="120" width="500" height="58" rx="6"/>
+      <text class="t" x="18" y="138">gollem.go・llm.go・message.go・session.go・middleware.go</text>
+      <text class="s" x="18" y="156">ループ: 結果の追加、未着の結果の待機。Running / CancelledFunctionCalls /</text>
+      <text class="s" x="18" y="171">WithSessionAsyncTools の追加</text>
+      <rect class="b" x="524" y="120" width="246" height="58" rx="6"/>
+      <text class="t" x="532" y="138">mock/mock_gen.go・Taskfile.yml</text>
+      <text class="s" x="532" y="156">AsyncToolClient / AsyncToolSession</text>
+      <text class="s" x="532" y="171">のモック生成</text>
+
+      <rect class="b" x="10" y="210" width="245" height="74" rx="6"/>
+      <text class="t" x="18" y="228">llm/claude/</text>
+      <text class="s" x="18" y="246">async_tool.go（新規）: running、wait、</text>
+      <text class="s" x="18" y="262">Models API の判定。変換と Vertex に配線</text>
+      <rect class="b" x="267" y="210" width="245" height="74" rx="6"/>
+      <text class="t" x="275" y="228">llm/openai/</text>
+      <text class="s" x="275" y="246">async_tool.go（新規）: async 宣言、</text>
+      <text class="s" x="275" y="262">task_handle、wait_for_tasks。</text><text class="s" x="275" y="278">responses.go に配線</text>
+      <rect class="b" x="524" y="210" width="246" height="74" rx="6"/>
+      <text class="t" x="532" y="228">llm/gemini/</text>
+      <text class="s" x="532" y="246">live.go（新規）: LiveSession、behavior、</text>
+      <text class="s" x="532" y="262">scheduling、取り消し。client.go で分岐</text>
+
+      <rect class="b" x="10" y="300" width="245" height="58" rx="6"/>
+      <text class="t" x="18" y="318">middleware/compacter/</text>
+      <text class="s" x="18" y="336">keepUnresolvedCalls で要約の境界を移す</text>
+      <rect class="g" x="267" y="300" width="245" height="58" rx="6"/>
+      <text class="t" x="275" y="318">internal/asynctest/</text>
+      <text class="s" x="275" y="336">開始と終了を操作できるテスト用ツール</text>
+      <rect class="b" x="524" y="300" width="246" height="58" rx="6"/>
+      <text class="t" x="532" y="318">go.mod</text>
+      <text class="s" x="532" y="336">genai v1.57.0、x/net v0.64.0、urfave/cli/v3</text>
+
+      <rect class="g" x="10" y="380" width="370" height="74" rx="6"/>
+      <text class="t" x="18" y="398">examples/async_tools/main.go</text>
+      <text class="s" x="18" y="416">3プロバイダを切り替えて動かす例。</text>
+      <text class="s" x="18" y="432">urfave/cli/v3 で環境変数を読む</text>
+      <rect class="b" x="400" y="380" width="370" height="74" rx="6"/>
+      <text class="t" x="408" y="398">docs/async-tools.md（新規）ほか docs</text>
+      <text class="s" x="408" y="416">README、tools、history、llm、compatibility、</text>
+      <text class="s" x="408" y="432">examples/README から参照</text>
+
+      <path class="ln" d="M132 210 L132 178" marker-end="url(#ar)"/>
+      <path class="ln" d="M390 210 L390 178" marker-end="url(#ar)"/>
+      <path class="ln" d="M647 210 L470 178" marker-end="url(#ar)"/>
+      <path class="ln" d="M390 120 L390 104" marker-end="url(#ar)"/>
+      <path class="dl" d="M390 300 L390 284" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>箱は1つのファイルまたはディレクトリ、色は新規か変更かを表す。実線の矢印は import による依存（プロバイダのパッケージ → ルートパッケージ、ループ → 共通ランタイム）、破線はテストからの利用を表す。テストファイルは各ファイルと同名の <code>_test.go</code> に置き、図からは省く。</figcaption>
+  </figure>
+  <p>このブランチには、spec より前に実装したコミット（PR #207、ドラフト）がある。下のステップは、その既存のコードを出発点にし、この spec と照合して食い違う箇所を直す前提で書いている。</p>
+  <div class="decide">
+    <strong>PR #207 の既存コードを実装の出発点にするか</strong>
+    <ul>
+      <li><strong>案A: 既存コードを出発点にする</strong> — この spec と照合し、食い違う箇所だけを直して同じ PR を更新する。採用した場合: CI がすでに通っているコードと決定的なテストを活かせる。spec と既存コードの差分は、照合の結果として報告する。</li>
+      <li><strong>案B: main から作り直す</strong> — ブランチを main に戻し、この spec だけを見て一から実装する。採用した場合: 既存コードの影響を受けない実装になるが、同等の量（約7,900行）を書き直すことになり、時間がかかる。</li>
+    </ul>
+    <p>推奨: 案A — spec は既存コードを読んで書いており、照合で設計との食い違いを検出できるため。下の実装ステップは案Aを前提にしている。</p>
+  </div>
+  <h3>実装ステップ</h3>
+  <ul class="tasks">
+    <li class="task todo"><strong>Step 1</strong>: ルートパッケージの公開 API と共通ランタイム（モード決定、<code>asyncTask</code> の2つの状態、並行数、タイムアウト、panic の回復、goroutine の所有）を spec と照合して整える</li>
+    <li class="task todo"><strong>Step 2</strong>: Agent のループ（結果を送る時点、待機の保留、未着の結果の待機、ストリーミング、終了時の記録と保存、復元時の失敗結果）と emulated の3ツール、ミドルウェアとトレースを整える</li>
+    <li class="task todo"><strong>Step 3</strong>: Claude のネイティブ対応（running、<code>wait</code>、Models API、Vertex の有効化）</li>
+    <li class="task todo"><strong>Step 4</strong>: OpenAI のネイティブ対応（Responses API、<code>"async": true</code>、<code>task_handle</code>、<code>wait_for_tasks</code>、ストリーミング）</li>
+    <li class="task todo"><strong>Step 5</strong>: Gemini の Live API と非同期対応（<code>LiveSession</code>、<code>behavior</code>、<code>scheduling</code>、取り消し、接続の寿命）と genai の更新</li>
+    <li class="task todo"><strong>Step 6</strong>: compacter の要約の境界、4章の検証項目のテストすべて、受け入れシナリオを3プロバイダで</li>
+    <li class="task todo"><strong>Step 7</strong>: <code>examples/async_tools</code> とドキュメントの更新（外的インターフェースの変更を反映する）</li>
+    <li class="task todo"><strong>Step 8</strong>: <code>gofmt</code>、<code>go vet</code>、<code>go test</code>、<code>go test -race</code>、<code>golangci-lint</code>、<code>gosec</code> を通し、PR #207 を更新してレビューを依頼する</li>
+  </ul>
+</article>
+</body>
+</html>
