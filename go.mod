@@ -11,6 +11,7 @@ require (
 	github.com/m-mizutani/jsonex v0.0.1
 	github.com/pkoukk/tiktoken-go v0.1.8
 	github.com/sashabaranov/go-openai v1.43.0
+	github.com/urfave/cli/v3 v3.14.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	google.golang.org/api v0.278.0
 	google.golang.org/genai v1.57.0

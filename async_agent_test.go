@@ -24,8 +24,7 @@ func TestAsyncToolAcceptanceNative(t *testing.T) {
 	lookup := newBarrierTool("lookup", map[string]any{"price": "42"})
 	analyze := &quickTool{name: "analyze", result: map[string]any{"trend": "up"}}
 
-	var script *scriptedSession
-	script = &scriptedSession{gen: func(turn int, input []gollem.Input) (*gollem.Response, error) {
+	script := &scriptedSession{gen: func(turn int, input []gollem.Input) (*gollem.Response, error) {
 		switch turn {
 		case 0:
 			return callResponse(call("call_A", "lookup")), nil

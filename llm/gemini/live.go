@@ -200,11 +200,14 @@ func (c *Client) newLiveSession(ctx context.Context, cfg gollem.SessionConfig) (
 		done:       make(chan struct{}),
 	}
 	go s.receive()
-	s.stopClose = context.AfterFunc(ctx, func() {
+	stop := context.AfterFunc(ctx, func() {
 		// The connection belongs to the context it was opened with; a close
 		// error cannot be reported to anyone at this point.
 		_ = s.Close()
 	})
+	s.mu.Lock()
+	s.stopClose = stop
+	s.mu.Unlock()
 
 	if len(restored) > 0 {
 		// The server keeps the conversation, so a restored history is sent
@@ -259,6 +262,8 @@ type LiveSession struct {
 
 	closeOnce sync.Once
 	closeErr  error
+	// stopClose stops closing the connection when the context of NewSession
+	// ends. It is guarded by mu.
 	stopClose func() bool
 }
 
@@ -315,8 +320,11 @@ func (s *LiveSession) next(ctx context.Context) (*genai.LiveServerMessage, error
 // Close closes the Live connection and waits for its reader to stop.
 func (s *LiveSession) Close() error {
 	s.closeOnce.Do(func() {
-		if s.stopClose != nil {
-			s.stopClose()
+		s.mu.Lock()
+		stop := s.stopClose
+		s.mu.Unlock()
+		if stop != nil {
+			stop()
 		}
 		if err := s.conn.Close(); err != nil {
 			s.closeErr = goerr.Wrap(err, "failed to close the Live API connection")

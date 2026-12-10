@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -427,4 +428,22 @@ func TestAsyncToolOpenAIStreamStartsCallBeforeResponseCompletes(t *testing.T) {
 	gt.NoError(t, err)
 	gt.Equal(t, lookup.Calls(), 1)
 	gt.A(t, rs.sent()).Length(2)
+}
+
+// TestAsyncToolOpenAIRealAPI runs the acceptance scenario against the real
+// Responses API. It runs only when TEST_OPENAI_API_KEY and
+// TEST_OPENAI_ASYNC_MODEL (a model with async tool calling) are set.
+func TestAsyncToolOpenAIRealAPI(t *testing.T) {
+	apiKey, ok := os.LookupEnv("TEST_OPENAI_API_KEY")
+	if !ok {
+		t.Skip("TEST_OPENAI_API_KEY is not set")
+	}
+	model, ok := os.LookupEnv("TEST_OPENAI_ASYNC_MODEL")
+	if !ok {
+		t.Skip("TEST_OPENAI_ASYNC_MODEL is not set")
+	}
+	client, err := openai.New(context.Background(), apiKey,
+		openai.WithModel(model), openai.WithResponsesAPI(), openai.WithNativeAsyncTools(true))
+	gt.NoError(t, err).Required()
+	asynctest.RunRealAPIScenario(t, client)
 }

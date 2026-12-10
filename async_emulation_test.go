@@ -191,19 +191,19 @@ func TestAsyncToolEmulatedTaskIDsAreScopedToExecute(t *testing.T) {
 	script := &scriptedSession{}
 	script.gen = func(turn int, input []gollem.Input) (*gollem.Response, error) {
 		turnsInExecute++
-		switch {
-		case turn == 0:
+		switch turn {
+		case 0:
 			return callResponse(call("c1", "quick")), nil
-		case turn == 1:
+		case 1:
 			for _, r := range functionResponses(input) {
 				if id, ok := r.Data["task_id"].(string); ok {
 					firstTaskID = id
 				}
 			}
 			return callResponse(callWithArgs("w1", "wait_for_tasks", map[string]any{"task_ids": []any{firstTaskID}})), nil
-		case turn == 2:
+		case 2:
 			return textResponse("first done"), nil
-		case turn == 3:
+		case 3:
 			// A later Execute cannot read the tasks of an earlier one.
 			return callResponse(callWithArgs("s1", "get_task_status", map[string]any{"task_ids": []any{firstTaskID}})), nil
 		default:

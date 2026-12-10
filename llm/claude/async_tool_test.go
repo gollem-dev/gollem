@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -501,4 +502,21 @@ func TestAsyncToolVertexRequiresExplicitOptIn(t *testing.T) {
 	gt.NoError(t, err)
 	_, ok := session.(gollem.AsyncToolSession)
 	gt.True(t, ok)
+}
+
+// TestAsyncToolClaudeRealAPI runs the acceptance scenario against the real
+// Messages API. It runs only when TEST_CLAUDE_API_KEY and
+// TEST_CLAUDE_ASYNC_MODEL (a model with async tool support) are set.
+func TestAsyncToolClaudeRealAPI(t *testing.T) {
+	apiKey, ok := os.LookupEnv("TEST_CLAUDE_API_KEY")
+	if !ok {
+		t.Skip("TEST_CLAUDE_API_KEY is not set")
+	}
+	model, ok := os.LookupEnv("TEST_CLAUDE_ASYNC_MODEL")
+	if !ok {
+		t.Skip("TEST_CLAUDE_ASYNC_MODEL is not set")
+	}
+	client, err := claude.New(context.Background(), apiKey, claude.WithModel(model))
+	gt.NoError(t, err).Required()
+	asynctest.RunRealAPIScenario(t, client)
 }

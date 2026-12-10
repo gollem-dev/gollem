@@ -84,16 +84,6 @@ type asyncTask struct {
 	seq uint64
 }
 
-// asyncTaskSnapshot is a copy of a task's state that is safe to read without
-// holding the runtime lock.
-type asyncTaskSnapshot struct {
-	id     string
-	callID string
-	tool   string
-	state  asyncTaskState
-	result FunctionResponse
-}
-
 // asyncRuntime runs the asynchronous tool calls of one Execute. It owns every
 // goroutine it starts: close cancels the calls that are still running and
 // waits for their goroutines, so nothing outlives the Execute that started it.
@@ -220,6 +210,7 @@ func (r *asyncRuntime) start(call *FunctionCall, tool Tool) (task *asyncTask, st
 		call:      call,
 		tool:      tool,
 		state:     asyncTaskPending,
+		delivery:  deliveryNone,
 		startedAt: time.Now(),
 	}
 	var taskCtx context.Context
@@ -595,22 +586,6 @@ func (r *asyncRuntime) task(taskID string) (*asyncTask, bool) {
 	defer r.mu.Unlock()
 	t, ok := r.tasks[taskID]
 	return t, ok
-}
-
-func (r *asyncRuntime) snapshot(t *asyncTask) asyncTaskSnapshot {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return snapshotLocked(t)
-}
-
-func snapshotLocked(t *asyncTask) asyncTaskSnapshot {
-	return asyncTaskSnapshot{
-		id:     t.id,
-		callID: t.call.ID,
-		tool:   t.call.Name,
-		state:  t.state,
-		result: t.result,
-	}
 }
 
 // close cancels every call that is still running, waits for the goroutines of

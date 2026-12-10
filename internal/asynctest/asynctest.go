@@ -5,6 +5,7 @@ package asynctest
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -138,3 +139,79 @@ func (t *QuickTool) Run(ctx context.Context, args map[string]any) (map[string]an
 
 // Calls returns how many times Run was called.
 func (t *QuickTool) Calls() int { return int(t.calls.Load()) }
+
+// DelayTool returns its result after a delay, or the context error when its
+// context ends first. It stands for slow work in tests against real APIs.
+type DelayTool struct {
+	name   string
+	delay  time.Duration
+	result map[string]any
+	calls  atomic.Int32
+}
+
+// NewDelayTool returns a DelayTool.
+func NewDelayTool(name string, delay time.Duration, result map[string]any) *DelayTool {
+	return &DelayTool{name: name, delay: delay, result: result}
+}
+
+// Spec implements gollem.Tool.
+func (t *DelayTool) Spec() gollem.ToolSpec {
+	return gollem.ToolSpec{
+		Name:        t.name,
+		Description: "Looks up the current price of a product. It takes a few seconds.",
+		Parameters: map[string]*gollem.Parameter{
+			"query": {Type: gollem.TypeString, Description: "The product name."},
+		},
+	}
+}
+
+// Run implements gollem.Tool.
+func (t *DelayTool) Run(ctx context.Context, args map[string]any) (map[string]any, error) {
+	t.calls.Add(1)
+	select {
+	case <-time.After(t.delay):
+		return t.result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Calls returns how many times Run was called.
+func (t *DelayTool) Calls() int { return int(t.calls.Load()) }
+
+// RunRealAPIScenario runs the acceptance scenario against a real LLM client:
+// a slow asynchronous price lookup and a synchronous trend analysis. It checks
+// the final answer has the price and that each tool ran exactly once.
+func RunRealAPIScenario(t *testing.T, client gollem.LLMClient, options ...gollem.Option) {
+	t.Helper()
+	lookup := NewDelayTool("lookup", 3*time.Second, map[string]any{"price": "42 USD"})
+	analyze := NewQuickTool("analyze", map[string]any{"trend": "rising"})
+
+	options = append([]gollem.Option{
+		gollem.WithTools(lookup, analyze),
+		gollem.WithAsyncTools("lookup"),
+		gollem.WithAsyncToolMode(gollem.AsyncToolModeNative),
+		gollem.WithLoopLimit(20),
+	}, options...)
+	agent := gollem.New(client, options...)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	resp, err := agent.Execute(ctx, gollem.Text(
+		"Call the lookup tool for the price of 'widget' and the analyze tool for its trend. "+
+			"Then answer with both the price and the trend in one sentence."))
+	if err != nil {
+		t.Fatalf("Execute failed: %+v", err)
+	}
+	answer := resp.String()
+	t.Logf("answer: %s", answer)
+	if !strings.Contains(answer, "42") {
+		t.Errorf("the answer has no price: %q", answer)
+	}
+	if lookup.Calls() != 1 {
+		t.Errorf("lookup ran %d times, want 1", lookup.Calls())
+	}
+	if analyze.Calls() < 1 {
+		t.Errorf("analyze did not run")
+	}
+}

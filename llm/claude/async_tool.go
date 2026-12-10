@@ -48,22 +48,6 @@ func waitToolParam() anthropic.ToolUnionParam {
 	return param.Override[anthropic.ToolUnionParam](json.RawMessage(`{"type":"` + waitToolType + `","name":"` + waitToolName + `"}`))
 }
 
-// isWaitTool reports whether t is the wait tool declaration.
-func isWaitTool(t anthropic.ToolUnionParam) bool {
-	raw, ok := t.Overrides()
-	if !ok {
-		return false
-	}
-	data, ok := raw.(json.RawMessage)
-	if !ok {
-		return false
-	}
-	var decl struct {
-		Type string `json:"type"`
-	}
-	return json.Unmarshal(data, &decl) == nil && decl.Type == waitToolType
-}
-
 // toolsWithWait returns tools with the wait tool declared first when wait is
 // true. The wait tool goes first so that the last tool, where the prompt cache
 // breakpoint is placed, stays a custom tool. It fails when a custom tool is

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -434,4 +435,29 @@ func TestAsyncToolGeminiGenerateContentHasNoLiveFields(t *testing.T) {
 	gt.False(t, strings.Contains(string(body), "NON_BLOCKING"))
 	// The emulated task tools are declared instead.
 	gt.True(t, strings.Contains(string(body), "wait_for_tasks"))
+}
+
+// TestAsyncToolGeminiRealAPI runs the acceptance scenario against the real
+// Live API on Vertex AI. It runs only when TEST_GCP_PROJECT_ID,
+// TEST_GCP_LOCATION and TEST_GEMINI_LIVE_MODEL (a Live model with
+// asynchronous function calling) are set.
+func TestAsyncToolGeminiRealAPI(t *testing.T) {
+	projectID, ok := os.LookupEnv("TEST_GCP_PROJECT_ID")
+	if !ok {
+		t.Skip("TEST_GCP_PROJECT_ID is not set")
+	}
+	location, ok := os.LookupEnv("TEST_GCP_LOCATION")
+	if !ok {
+		t.Skip("TEST_GCP_LOCATION is not set")
+	}
+	model, ok := os.LookupEnv("TEST_GEMINI_LIVE_MODEL")
+	if !ok {
+		t.Skip("TEST_GEMINI_LIVE_MODEL is not set")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client, err := gemini.New(ctx, projectID, location,
+		gemini.WithModel(model), gemini.WithLiveAPI(), gemini.WithNativeAsyncTools(true))
+	gt.NoError(t, err).Required()
+	asynctest.RunRealAPIScenario(t, client)
 }

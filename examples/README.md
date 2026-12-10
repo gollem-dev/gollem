@@ -49,6 +49,15 @@ This directory contains various examples demonstrating the usage of Gollem with 
 - Basic error handling
 - Clean and simple code
 
+## ⏳ Async Tools Example
+**[Async Tools Example](async_tools/main.go)** - Runs a slow tool asynchronously and a fast tool synchronously on Claude, OpenAI or Gemini.
+
+**Features:**
+- `WithAsyncTools` and `WithAsyncToolMode` (auto, native, emulated)
+- Native protocols: Claude async tools, OpenAI Responses API async tool calling, Gemini Live API `NON_BLOCKING` functions
+- Per-call timeout with `WithAsyncToolTimeout`
+- Credentials from environment variables through `urfave/cli/v3`
+
 ## 📊 Embedding Example
 **[Embedding Example](embedding/main.go)** - Demonstrates text embedding generation using OpenAI.
 
