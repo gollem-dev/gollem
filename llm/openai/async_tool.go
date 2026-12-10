@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/gollem-dev/gollem"
+	"github.com/gollem-dev/gollem/internal/jsonutil"
 	"github.com/m-mizutani/goerr/v2"
 	"github.com/sashabaranov/go-openai"
 )
@@ -134,6 +135,9 @@ func asyncCallsOf(messages []gollem.Message) asyncCalls {
 			if c.Type != gollem.MessageContentTypeToolCall {
 				continue
 			}
+			// A content that cannot be decoded is reported by
+			// toResponseInput, which fails the next request with the error;
+			// here it only cannot be an asynchronous call.
 			meta, err := unmarshalCallMeta(c.Provider)
 			if err != nil || !meta.Async {
 				continue
@@ -179,9 +183,64 @@ func (s *responsesSession) IsAsyncToolCall(call *gollem.FunctionCall) bool {
 	if !s.cfg.IsAsyncTool(call.Name) {
 		return false
 	}
+	// A call delivered while the response is still streamed is not in
+	// messages yet; messages is written by the stream until it ends.
+	if s.isStreamedAsync(call.ID) {
+		return true
+	}
 	_, ok := asyncCallsOf(s.messages).handleByCall[call.ID]
 	return ok
 }
+
+// streamAsyncCall returns the function call of a completed function_call item
+// that is an asynchronous call, so that a stream delivers it before the
+// response completes and the tool starts while the model keeps generating.
+// The documentation describes this use: start the job when its complete call
+// item arrives while you continue consuming the response.
+func (s *responsesSession) streamAsyncCall(item responseOutputItem) (*gollem.FunctionCall, bool, error) {
+	if item.Type != responseItemFunctionCall || !item.Async || !s.cfg.IsAsyncTool(item.Name) {
+		return nil, false, nil
+	}
+	args := map[string]any{}
+	if item.Arguments != "" {
+		decoded, err := jsonutil.DecodeObject([]byte(item.Arguments))
+		if err != nil {
+			return nil, false, goerr.Wrap(err, "failed to unmarshal function call arguments",
+				goerr.V("call_id", item.CallID), goerr.V("name", item.Name))
+		}
+		args = decoded
+	}
+
+	s.streamedAsyncMu.Lock()
+	defer s.streamedAsyncMu.Unlock()
+	if s.streamedAsync == nil {
+		s.streamedAsync = map[string]bool{}
+	}
+	s.streamedAsync[item.CallID] = true
+	return &gollem.FunctionCall{ID: item.CallID, Name: item.Name, Arguments: withoutTaskHandle(args)}, true, nil
+}
+
+// isStreamedAsync reports whether the call was delivered by streamAsyncCall.
+func (s *responsesSession) isStreamedAsync(id string) bool {
+	s.streamedAsyncMu.Lock()
+	defer s.streamedAsyncMu.Unlock()
+	return s.streamedAsync[id]
+}
+
+// notStreamed returns the calls that streamAsyncCall has not delivered.
+func (s *responsesSession) notStreamed(calls []*gollem.FunctionCall) []*gollem.FunctionCall {
+	out := make([]*gollem.FunctionCall, 0, len(calls))
+	for _, call := range calls {
+		if !s.isStreamedAsync(call.ID) {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+// AsyncToolNeedsRunningResult implements gollem.AsyncToolSession. An
+// asynchronous call has no function_call_output until its result is ready.
+func (s *responsesSession) AsyncToolNeedsRunningResult() bool { return false }
 
 // AsyncToolWait implements gollem.AsyncToolSession.
 func (s *responsesSession) AsyncToolWait(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait {

@@ -26,6 +26,8 @@ type BarrierTool struct {
 	start   sync.Once
 	calls   atomic.Int32
 	done    atomic.Bool
+	argsMu  sync.Mutex
+	args    []map[string]any
 }
 
 // NewBarrierTool returns a BarrierTool that returns result once released.
@@ -52,6 +54,9 @@ func (t *BarrierTool) Spec() gollem.ToolSpec {
 // Run implements gollem.Tool.
 func (t *BarrierTool) Run(ctx context.Context, args map[string]any) (map[string]any, error) {
 	t.calls.Add(1)
+	t.argsMu.Lock()
+	t.args = append(t.args, args)
+	t.argsMu.Unlock()
 	t.start.Do(func() { close(t.started) })
 	select {
 	case <-t.release:
@@ -77,8 +82,27 @@ func (t *BarrierTool) WaitStarted(tb testing.TB) {
 	}
 }
 
+// WaitStartedOrTimeout waits until Run starts or Timeout passes. Unlike
+// WaitStarted it does not report to a test, so a goroutine other than the
+// test's own may call it.
+func (t *BarrierTool) WaitStartedOrTimeout() bool {
+	select {
+	case <-t.started:
+		return true
+	case <-time.After(Timeout):
+		return false
+	}
+}
+
 // Calls returns how many times Run was called.
 func (t *BarrierTool) Calls() int { return int(t.calls.Load()) }
+
+// Args returns the arguments of every call of Run, in call order.
+func (t *BarrierTool) Args() []map[string]any {
+	t.argsMu.Lock()
+	defer t.argsMu.Unlock()
+	return append([]map[string]any(nil), t.args...)
+}
 
 // Done reports whether Run has returned its result.
 func (t *BarrierTool) Done() bool { return t.done.Load() }

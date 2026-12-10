@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -440,6 +441,19 @@ func (r *asyncRuntime) queueResultLocked(t *asyncTask) {
 
 // confirm records that the model received every queued result. The agent calls
 // it after a request that carried the batch succeeded.
+// markFirstSent records that the model knows the calls are running without
+// receiving a first result, because the provider sends none for them.
+func (r *asyncRuntime) markFirstSent(callIDs []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range r.order {
+		if t.delivery == deliveryFirstQueued && slices.Contains(callIDs, t.call.ID) {
+			t.delivery = deliveryFirstSent
+		}
+	}
+	r.notifyLocked()
+}
+
 func (r *asyncRuntime) confirm() {
 	r.mu.Lock()
 	var delivered []*asyncTask

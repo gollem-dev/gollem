@@ -108,6 +108,86 @@ func TestAsyncToolModelEndsTurnWithPendingCall(t *testing.T) {
 	gt.Equal(t, resp.String(), "The price is 42.")
 }
 
+// TestAsyncToolWithoutRunningResult covers providers that send no running
+// result (OpenAI, Gemini): an asynchronous call has no result until its final
+// one, and a response whose only calls are asynchronous ends the model's turn.
+func TestAsyncToolWithoutRunningResult(t *testing.T) {
+	t.Run("only asynchronous calls", func(t *testing.T) {
+		lookup := newBarrierTool("lookup", map[string]any{"price": "42"})
+		script := &scriptedSession{noRunningResult: true}
+		script.gen = func(turn int, input []gollem.Input) (*gollem.Response, error) {
+			switch turn {
+			case 0:
+				go func() {
+					select {
+					case <-lookup.started:
+					case <-time.After(asyncTestTimeout):
+						t.Errorf("lookup did not start")
+					}
+					close(lookup.release)
+				}()
+				return callResponse(call("call_A", "lookup")), nil
+			case 1:
+				// No request is sent until the result is ready, and the
+				// request has the final result only.
+				results := functionResponses(input)
+				gt.A(t, results).Length(1)
+				gt.Equal(t, results[0].ID, "call_A")
+				gt.False(t, results[0].Running)
+				gt.Equal(t, results[0].Data["price"], any("42"))
+				return textResponse("The price is 42."), nil
+			}
+			t.Errorf("unexpected turn %d", turn)
+			return textResponse(""), nil
+		}
+
+		agent := gollem.New(newNativeClient(script.native()),
+			gollem.WithTools(lookup),
+			gollem.WithAsyncTools("lookup"),
+		)
+		resp, err := agent.Execute(context.Background(), gollem.Text("price"))
+		gt.NoError(t, err)
+		gt.Equal(t, resp.String(), "The price is 42.")
+		gt.Equal(t, script.turnCount(), 2)
+	})
+
+	t.Run("asynchronous and synchronous calls", func(t *testing.T) {
+		lookup := newBarrierTool("lookup", map[string]any{"price": "42"})
+		analyze := &quickTool{name: "analyze", result: map[string]any{"trend": "up"}}
+		script := &scriptedSession{noRunningResult: true}
+		script.gen = func(turn int, input []gollem.Input) (*gollem.Response, error) {
+			switch turn {
+			case 0:
+				return callResponse(call("call_A", "lookup"), call("call_B", "analyze")), nil
+			case 1:
+				// Only the synchronous call has a result.
+				results := functionResponses(input)
+				gt.A(t, results).Length(1)
+				gt.Equal(t, results[0].ID, "call_B")
+				waitStarted(t, lookup.started)
+				close(lookup.release)
+				return textResponse("Trend is up."), nil
+			case 2:
+				results := functionResponses(input)
+				gt.A(t, results).Length(1)
+				gt.Equal(t, results[0].ID, "call_A")
+				gt.False(t, results[0].Running)
+				return textResponse("Price 42, trend up."), nil
+			}
+			t.Errorf("unexpected turn %d", turn)
+			return textResponse(""), nil
+		}
+
+		agent := gollem.New(newNativeClient(script.native()),
+			gollem.WithTools(lookup, analyze),
+			gollem.WithAsyncTools("lookup"),
+		)
+		resp, err := agent.Execute(context.Background(), gollem.Text("price"))
+		gt.NoError(t, err)
+		gt.Equal(t, resp.String(), "Price 42, trend up.")
+	})
+}
+
 func TestAsyncToolOutOfOrderCompletion(t *testing.T) {
 	a := newBarrierTool("a", map[string]any{"v": "a"})
 	b := newBarrierTool("b", map[string]any{"v": "b"})
@@ -736,7 +816,8 @@ func TestAsyncToolStreamingStartsBeforeStreamEnds(t *testing.T) {
 		HistoryFunc: func() (*gollem.History, error) {
 			return &gollem.History{Version: gollem.HistoryVersion}, nil
 		},
-		IsAsyncToolCallFunc: func(call *gollem.FunctionCall) bool { return true },
+		IsAsyncToolCallFunc:             func(call *gollem.FunctionCall) bool { return true },
+		AsyncToolNeedsRunningResultFunc: func() bool { return true },
 		AsyncToolWaitFunc: func(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait {
 			return nil
 		},
@@ -762,6 +843,14 @@ func TestAsyncToolRestoredHistoryIsClosed(t *testing.T) {
 	gt.NoError(t, err)
 	running, err := gollem.NewRunningToolResponseContent("old_call", "slow", map[string]any{"status": "running"})
 	gt.NoError(t, err)
+	// An asynchronous call of a provider that sends no running result has no
+	// result at all, and later responses follow it.
+	silentCall, err := gollem.NewToolCallContent("silent_call", "slow", map[string]any{})
+	gt.NoError(t, err)
+	answer, err := gollem.NewTextContent("working")
+	gt.NoError(t, err)
+	question, err := gollem.NewTextContent("any news?")
+	gt.NoError(t, err)
 	waitContent, err := gollem.NewToolCallContent("old_wait", "wait", map[string]any{})
 	gt.NoError(t, err)
 	history := &gollem.History{
@@ -769,6 +858,8 @@ func TestAsyncToolRestoredHistoryIsClosed(t *testing.T) {
 		Messages: []gollem.Message{
 			{Role: gollem.RoleAssistant, Contents: []gollem.MessageContent{callContent}},
 			{Role: gollem.RoleTool, Contents: []gollem.MessageContent{running}},
+			{Role: gollem.RoleAssistant, Contents: []gollem.MessageContent{silentCall, answer}},
+			{Role: gollem.RoleUser, Contents: []gollem.MessageContent{question}},
 			// The process ended while holding this wait call.
 			{Role: gollem.RoleAssistant, Contents: []gollem.MessageContent{waitContent}},
 		},
@@ -799,5 +890,7 @@ func TestAsyncToolRestoredHistoryIsClosed(t *testing.T) {
 		ids[r.ToolCallID] = true
 	}
 	gt.True(t, ids["old_call"])
+	gt.True(t, ids["silent_call"])
 	gt.True(t, ids["old_wait"])
+	gt.Equal(t, len(ids), 3)
 }

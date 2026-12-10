@@ -631,8 +631,9 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 		// The model ended its turn while asynchronous calls are running or
 		// their results are waiting. Their results are delivered before the
 		// strategy sees the turn, so a final answer is never returned with a
-		// required result still missing.
-		for async != nil && output != nil && len(output.FunctionCalls) == 0 {
+		// required result still missing. A response whose only calls are
+		// asynchronous and get no running result also ends the turn.
+		for async != nil && output != nil && (len(output.FunctionCalls) == 0 || len(newInput) == 0) {
 			if len(newInput) == 0 {
 				if !async.rt.outstanding() {
 					break

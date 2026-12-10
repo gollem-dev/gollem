@@ -128,6 +128,9 @@ type scriptedSession struct {
 	inputs   [][]gollem.Input
 	appended []*gollem.History
 	gen      func(turn int, input []gollem.Input) (*gollem.Response, error)
+	// noRunningResult makes the native session follow providers that send no
+	// running result (OpenAI, Gemini) instead of Claude.
+	noRunningResult bool
 }
 
 func (s *scriptedSession) generate(ctx context.Context, input []gollem.Input) (*gollem.Response, error) {
@@ -164,7 +167,8 @@ func (s *scriptedSession) native() *mock.AsyncToolSessionMock {
 			s.appended = append(s.appended, h)
 			return nil
 		},
-		IsAsyncToolCallFunc: func(call *gollem.FunctionCall) bool { return true },
+		IsAsyncToolCallFunc:             func(call *gollem.FunctionCall) bool { return true },
+		AsyncToolNeedsRunningResultFunc: func() bool { return !s.noRunningResult },
 		AsyncToolWaitFunc: func(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait {
 			if call.Name != "wait" {
 				return nil

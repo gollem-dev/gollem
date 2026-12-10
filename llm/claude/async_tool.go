@@ -190,6 +190,11 @@ func (s *Session) AsyncToolWaitResult(wait *gollem.AsyncToolWait, result gollem.
 	return s.asyncProtocol().AsyncToolWaitResult(wait, result)
 }
 
+// AsyncToolNeedsRunningResult implements gollem.AsyncToolSession. Every
+// tool_use block needs a tool_result in the next request, so an asynchronous
+// call gets a result with status "running" first.
+func (s *Session) AsyncToolNeedsRunningResult() bool { return true }
+
 func (s *Session) asyncProtocol() asyncProtocol {
 	return asyncProtocol{cfg: &s.cfg, waitDeclared: s.waitDeclared}
 }
@@ -218,6 +223,11 @@ func (s *VertexAnthropicSession) AsyncToolWait(call *gollem.FunctionCall, resp *
 func (s *VertexAnthropicSession) AsyncToolWaitResult(wait *gollem.AsyncToolWait, result gollem.AsyncToolWaitResult) gollem.FunctionResponse {
 	return s.asyncProtocol().AsyncToolWaitResult(wait, result)
 }
+
+// AsyncToolNeedsRunningResult implements gollem.AsyncToolSession. Every
+// tool_use block needs a tool_result in the next request, so an asynchronous
+// call gets a result with status "running" first.
+func (s *VertexAnthropicSession) AsyncToolNeedsRunningResult() bool { return true }
 
 func (s *VertexAnthropicSession) asyncProtocol() asyncProtocol {
 	return asyncProtocol{cfg: &s.cfg, waitDeclared: s.waitDeclared}

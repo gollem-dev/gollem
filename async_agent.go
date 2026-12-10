@@ -174,6 +174,10 @@ func (x *asyncExecution) finishTurn(ctx context.Context, resp *Response, first [
 		return first
 	}
 
+	if !x.session.AsyncToolNeedsRunningResult() {
+		first = x.dropRunningResults(first)
+	}
+
 	if len(waitCalls) == 0 {
 		late := x.rt.takeLate()
 		for _, r := range late {
@@ -228,6 +232,24 @@ func (x *asyncExecution) finishTurn(ctx context.Context, resp *Response, first [
 	}
 	x.rt.event("wait", nil, waited, len(result.Running))
 	return first
+}
+
+// dropRunningResults removes the running results from inputs for a provider
+// that sends none, and records that the model knows those calls are running.
+func (x *asyncExecution) dropRunningResults(inputs []Input) []Input {
+	kept := make([]Input, 0, len(inputs))
+	var ids []string
+	for _, in := range inputs {
+		if r, ok := in.(FunctionResponse); ok && r.Running {
+			ids = append(ids, r.ID)
+			continue
+		}
+		kept = append(kept, in)
+	}
+	if len(ids) > 0 {
+		x.rt.markFirstSent(ids)
+	}
+	return kept
 }
 
 // awaitLate blocks until a late result is ready while the model has ended its
@@ -310,8 +332,9 @@ func functionResponseContent(r FunctionResponse) (MessageContent, error) {
 
 // interruptedAsyncResults returns a failed result for every call in h that
 // cannot receive its result anymore, because the process that ran it is gone:
-// an asynchronous call whose latest result is a running result, and a call in
-// the last assistant message that has no result (such as a held wait call).
+// an asynchronous call whose latest result is a running result, and a call
+// that has no result at all (an asynchronous call of a provider that sends no
+// running result, or a call of the last response, such as a held wait call).
 //
 // Nothing is run again: a restored History cannot tell whether a tool with
 // side effects finished, so the model is told that the outcome is unknown.
@@ -327,13 +350,9 @@ func interruptedAsyncResults(h *History) ([]MessageContent, error) {
 	}
 	calls := map[string]*callState{}
 	var order []string
-	lastAssistant := -1
 
 	for i := range h.Messages {
 		msg := &h.Messages[i]
-		if msg.Role == RoleAssistant {
-			lastAssistant = i
-		}
 		for j := range msg.Contents {
 			c := &msg.Contents[j]
 			switch c.Type {
@@ -362,26 +381,10 @@ func interruptedAsyncResults(h *History) ([]MessageContent, error) {
 		}
 	}
 
-	inLast := map[string]bool{}
-	if lastAssistant >= 0 {
-		for j := range h.Messages[lastAssistant].Contents {
-			c := &h.Messages[lastAssistant].Contents[j]
-			if c.Type != MessageContentTypeToolCall {
-				continue
-			}
-			call, err := c.GetToolCallContent()
-			if err != nil {
-				return nil, goerr.Wrap(err, "failed to decode tool call in history")
-			}
-			inLast[call.ID] = true
-		}
-	}
-
 	var contents []MessageContent
 	for _, id := range order {
 		st := calls[id]
-		unanswered := !st.running && !st.resolved && inLast[id]
-		if !st.running && !unanswered {
+		if st.resolved {
 			continue
 		}
 		mc, err := NewToolResponseContent(id, st.name, map[string]any{

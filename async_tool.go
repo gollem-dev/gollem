@@ -168,6 +168,13 @@ type AsyncToolSession interface {
 
 	// AsyncToolWaitResult returns the result of the wait call in wait.
 	AsyncToolWaitResult(wait *AsyncToolWait, result AsyncToolWaitResult) FunctionResponse
+
+	// AsyncToolNeedsRunningResult reports whether the provider needs a
+	// result with FunctionResponse.Running for an asynchronous call before the
+	// model continues (Claude). When false, the call has no result until its
+	// final one (OpenAI, Gemini): the agent sends no running result, and a
+	// response whose only calls are asynchronous ends the model's turn.
+	AsyncToolNeedsRunningResult() bool
 }
 
 // AsyncToolWait is a request from the model to wait for asynchronous tool

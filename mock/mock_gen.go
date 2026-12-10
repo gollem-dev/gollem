@@ -776,6 +776,9 @@ func (mock *StrategyMock) ToolsCalls() []struct {
 //			AppendHistoryFunc: func(history *gollem.History) error {
 //				panic("mock out the AppendHistory method")
 //			},
+//			AsyncToolNeedsRunningResultFunc: func() bool {
+//				panic("mock out the AsyncToolNeedsRunningResult method")
+//			},
 //			AsyncToolWaitFunc: func(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait {
 //				panic("mock out the AsyncToolWait method")
 //			},
@@ -807,6 +810,9 @@ type AsyncToolSessionMock struct {
 	// AppendHistoryFunc mocks the AppendHistory method.
 	AppendHistoryFunc func(history *gollem.History) error
 
+	// AsyncToolNeedsRunningResultFunc mocks the AsyncToolNeedsRunningResult method.
+	AsyncToolNeedsRunningResultFunc func() bool
+
 	// AsyncToolWaitFunc mocks the AsyncToolWait method.
 	AsyncToolWaitFunc func(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait
 
@@ -834,6 +840,9 @@ type AsyncToolSessionMock struct {
 		AppendHistory []struct {
 			// History is the history argument value.
 			History *gollem.History
+		}
+		// AsyncToolNeedsRunningResult holds details about calls to the AsyncToolNeedsRunningResult method.
+		AsyncToolNeedsRunningResult []struct {
 		}
 		// AsyncToolWait holds details about calls to the AsyncToolWait method.
 		AsyncToolWait []struct {
@@ -883,14 +892,15 @@ type AsyncToolSessionMock struct {
 			Opts []gollem.GenerateOption
 		}
 	}
-	lockAppendHistory       sync.RWMutex
-	lockAsyncToolWait       sync.RWMutex
-	lockAsyncToolWaitResult sync.RWMutex
-	lockCountToken          sync.RWMutex
-	lockGenerate            sync.RWMutex
-	lockHistory             sync.RWMutex
-	lockIsAsyncToolCall     sync.RWMutex
-	lockStream              sync.RWMutex
+	lockAppendHistory               sync.RWMutex
+	lockAsyncToolNeedsRunningResult sync.RWMutex
+	lockAsyncToolWait               sync.RWMutex
+	lockAsyncToolWaitResult         sync.RWMutex
+	lockCountToken                  sync.RWMutex
+	lockGenerate                    sync.RWMutex
+	lockHistory                     sync.RWMutex
+	lockIsAsyncToolCall             sync.RWMutex
+	lockStream                      sync.RWMutex
 }
 
 // AppendHistory calls AppendHistoryFunc.
@@ -925,6 +935,36 @@ func (mock *AsyncToolSessionMock) AppendHistoryCalls() []struct {
 	mock.lockAppendHistory.RLock()
 	calls = mock.calls.AppendHistory
 	mock.lockAppendHistory.RUnlock()
+	return calls
+}
+
+// AsyncToolNeedsRunningResult calls AsyncToolNeedsRunningResultFunc.
+func (mock *AsyncToolSessionMock) AsyncToolNeedsRunningResult() bool {
+	callInfo := struct {
+	}{}
+	mock.lockAsyncToolNeedsRunningResult.Lock()
+	mock.calls.AsyncToolNeedsRunningResult = append(mock.calls.AsyncToolNeedsRunningResult, callInfo)
+	mock.lockAsyncToolNeedsRunningResult.Unlock()
+	if mock.AsyncToolNeedsRunningResultFunc == nil {
+		var (
+			bOut bool
+		)
+		return bOut
+	}
+	return mock.AsyncToolNeedsRunningResultFunc()
+}
+
+// AsyncToolNeedsRunningResultCalls gets all the calls that were made to AsyncToolNeedsRunningResult.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.AsyncToolNeedsRunningResultCalls())
+func (mock *AsyncToolSessionMock) AsyncToolNeedsRunningResultCalls() []struct {
+} {
+	var calls []struct {
+	}
+	mock.lockAsyncToolNeedsRunningResult.RLock()
+	calls = mock.calls.AsyncToolNeedsRunningResult
+	mock.lockAsyncToolNeedsRunningResult.RUnlock()
 	return calls
 }
 

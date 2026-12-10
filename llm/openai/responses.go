@@ -511,9 +511,11 @@ func (s *responsesSession) Stream(ctx context.Context, input []gollem.Input, opt
 			usage := usageFromResponse(completed.Usage)
 			traceData = buildResponsesTraceData(completed, req.SystemPrompt, newMessages, turn, usage)
 
-			if len(turn.functionCalls) > 0 {
+			// Asynchronous calls were delivered when their items completed.
+			calls := s.notStreamed(turn.functionCalls)
+			if len(calls) > 0 {
 				if !send(&gollem.ContentResponse{
-					FunctionCalls:           turn.functionCalls,
+					FunctionCalls:           calls,
 					InputToken:              usage.input,
 					OutputToken:             usage.output,
 					CacheCreationInputToken: usage.cacheWrite,
@@ -637,6 +639,11 @@ func (s *responsesSession) readStream(ctx context.Context, stream *openai.Respon
 					goerr.V("output_index", event.OutputIndex))
 			}
 			itemsByIndex[event.OutputIndex] = done.Item
+			if call, ok, err := s.streamAsyncCall(done.Item); err != nil {
+				return nil, nil, err
+			} else if ok && !send(&gollem.ContentResponse{FunctionCalls: []*gollem.FunctionCall{call}}) {
+				return nil, nil, errCancelled()
+			}
 
 		case openai.ResponseStreamEventCompleted, openai.ResponseStreamEventIncomplete:
 			if event.Response == nil {
