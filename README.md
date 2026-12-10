@@ -118,6 +118,18 @@ agent := gollem.New(client,
 )
 ```
 
+### Asynchronous Tool Calls
+
+Run a slow tool in the background while the model keeps working. gollem uses the native protocol of Claude, the OpenAI Responses API and the Gemini Live API when available, and an emulation built from ordinary tools otherwise. [Async Tools →](docs/async-tools.md)
+
+```go
+agent := gollem.New(client,
+	gollem.WithTools(&SearchTool{}, &SummarizeTool{}),
+	gollem.WithAsyncTools("search"), // search runs asynchronously
+	gollem.WithAsyncToolTimeout(5*time.Minute),
+)
+```
+
 ### Multimodal Input
 
 Send images and PDFs alongside text prompts. [Learn more →](docs/llm.md#pdf-input-support)
@@ -275,6 +287,7 @@ See the [examples](https://github.com/gollem-dev/gollem/tree/main/examples) dire
 - **[JSON Schema](examples/json_schema)**: Structured output with JSON Schema validation
 - **[Embedding](examples/embedding)**: Text embedding generation
 - **[Tracing](examples/tracing)**: Agent execution tracing with file persistence
+- **[Async Tools](examples/async_tools)**: Slow tools that run in the background on Claude, OpenAI and Gemini, natively or emulated
 
 ## Documentation
 
@@ -285,6 +298,7 @@ See the [examples](https://github.com/gollem-dev/gollem/tree/main/examples) dire
 - **[Middleware System](docs/middleware.md)**
 - **[Strategy Pattern](docs/strategy.md)**
 - **[Tracing](docs/tracing.md)**
+- **[Asynchronous Tool Calls](docs/async-tools.md)**
 - **[History Management](docs/history.md)**
 - **[LLM Provider Configuration](docs/llm.md)**
 - **[Debugging](docs/debugging.md)**

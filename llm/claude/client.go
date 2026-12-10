@@ -141,6 +141,11 @@ type Client struct {
 
 	// structuredOutputs allows sending response schemas as output_config.format.
 	structuredOutputs bool
+
+	// nativeAsyncTools, when set, answers NativeAsyncTools without asking the
+	// Models API. See WithNativeAsyncTools.
+	nativeAsyncTools *bool
+	asyncCapability  asyncCapability
 }
 
 // Option is a function that configures a Client.
@@ -405,6 +410,12 @@ func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption
 		}
 	}
 
+	// A custom tool named "wait" conflicts with the wait tool only when the
+	// session declares it; fail here rather than on the first request.
+	if _, err := toolsWithWait(claudeTools, len(cfg.AsyncTools()) > 0 || hasRunningResult(historyMessages)); err != nil {
+		return nil, err
+	}
+
 	session := &Session{
 		apiClient:       &realAPIClient{client: c.client},
 		defaultModel:    c.defaultModel,
@@ -438,14 +449,18 @@ func (s *Session) AppendHistory(h *gollem.History) error {
 
 // convertInputs converts gollem.Input to Claude messages and tool results
 func (s *Session) convertInputs(ctx context.Context, input ...gollem.Input) ([]anthropic.MessageParam, []anthropic.ContentBlockParamUnion, error) {
-	return convertGollemInputsToClaude(ctx, input...)
+	return convertGollemInputsToClaude(ctx, s.waitDeclared(), input...)
 }
 
 // convertGollemInputsToClaude is a shared helper function that converts gollem.Input to Claude messages and tool results
 // This function is used by both the standard Claude client and the Vertex AI Claude client to avoid code duplication.
 // IMPORTANT: Multiple consecutive Text and Image inputs are combined into a single user message with multiple content blocks,
 // as per the Anthropic API specification for multi-modal messages.
-func convertGollemInputsToClaude(ctx context.Context, input ...gollem.Input) ([]anthropic.MessageParam, []anthropic.ContentBlockParamUnion, error) {
+//
+// waitDeclared reports whether the request declares the wait tool of
+// asynchronous tool calls. The answer to a wait call is then sent as plain
+// text, as Anthropic recommends, rather than as JSON.
+func convertGollemInputsToClaude(ctx context.Context, waitDeclared bool, input ...gollem.Input) ([]anthropic.MessageParam, []anthropic.ContentBlockParamUnion, error) {
 	var toolResults []anthropic.ContentBlockParamUnion
 	var messages []anthropic.MessageParam
 
@@ -483,11 +498,24 @@ func convertGollemInputsToClaude(ctx context.Context, input ...gollem.Input) ([]
 				messages = append(messages, anthropic.NewUserMessage(userContentBlocks...))
 				userContentBlocks = nil
 			}
+			if v.Running {
+				// The first result of an asynchronous call that is still
+				// running.
+				data, err := json.Marshal(v.Data)
+				if err != nil {
+					return nil, nil, goerr.Wrap(err, "failed to marshal function response")
+				}
+				toolResults = append(toolResults, newRunningToolResult(v.ID, string(data)))
+				continue
+			}
+
 			// Handle error cases first
 			isError := v.Error != nil
 			var response string
 
-			if isError {
+			if text, ok := v.Data["content"].(string); ok && waitDeclared && v.Name == waitToolName && !isError && len(v.Data) == 1 {
+				response = text
+			} else if isError {
 				response = fmt.Sprintf("Error: %v", v.Error)
 			} else {
 				data, err := json.Marshal(v.Data)
@@ -1173,7 +1201,11 @@ func (s *Session) Generate(ctx context.Context, input []gollem.Input, opts ...go
 			return nil, err
 		}
 
-		request, messages, err := buildMessageParams(s.defaultModel, s.params, s.historyMessages, messages, s.tools, s.cfg, s.structuredOutputs, opts...)
+		tools, err := s.requestTools()
+		if err != nil {
+			return nil, err
+		}
+		request, messages, err := buildMessageParams(s.defaultModel, s.params, s.historyMessages, messages, tools, s.cfg, s.structuredOutputs, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -1490,7 +1522,11 @@ func (s *Session) Stream(ctx context.Context, input []gollem.Input, opts ...goll
 			return nil, err
 		}
 
-		request, messages, err := buildMessageParams(s.defaultModel, s.params, s.historyMessages, messages, s.tools, s.cfg, s.structuredOutputs, opts...)
+		tools, err := s.requestTools()
+		if err != nil {
+			return nil, err
+		}
+		request, messages, err := buildMessageParams(s.defaultModel, s.params, s.historyMessages, messages, tools, s.cfg, s.structuredOutputs, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -1613,8 +1649,12 @@ func (s *Session) CountToken(ctx context.Context, input ...gollem.Input) (int, e
 	historyMessagesCopy := make([]anthropic.MessageParam, len(s.historyMessages))
 	copy(historyMessagesCopy, s.historyMessages)
 
-	toolsCopy := make([]anthropic.ToolUnionParam, len(s.tools))
-	copy(toolsCopy, s.tools)
+	tools, err := s.requestTools()
+	if err != nil {
+		return 0, err
+	}
+	toolsCopy := make([]anthropic.ToolUnionParam, len(tools))
+	copy(toolsCopy, tools)
 
 	return countTokensWithParams(
 		ctx,

@@ -7,3 +7,4 @@ var CountMessageChars = countMessageChars
 
 // ExtractMessagesToCompact is exported for testing
 var ExtractMessagesToCompact = extractMessagesToCompact
+var KeepUnresolvedCalls = keepUnresolvedCalls

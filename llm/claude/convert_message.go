@@ -360,6 +360,13 @@ func convertClaudeContentBlock(block anthropic.ContentBlockParamUnion, toolNames
 		// A Claude tool_result block carries no tool name, but Gemini requires one on every
 		// functionResponse part. Recover it from the tool_use block with the same ID so a
 		// History produced by Claude can be replayed against another provider.
+		if isRunningResult(block.OfToolResult) {
+			return gollem.NewRunningToolResponseContent(
+				block.OfToolResult.ToolUseID,
+				toolNamesByID[block.OfToolResult.ToolUseID],
+				response,
+			)
+		}
 		return gollem.NewToolResponseContent(
 			block.OfToolResult.ToolUseID,
 			toolNamesByID[block.OfToolResult.ToolUseID],
@@ -558,6 +565,9 @@ func convertContentToClaude(content gollem.MessageContent, messageRole gollem.Me
 			contentStr = string(data)
 		}
 
+		if toolResp.Running {
+			return newRunningToolResult(toolResp.ToolCallID, contentStr), nil
+		}
 		return anthropic.NewToolResultBlock(toolResp.ToolCallID, contentStr, toolResp.IsError), nil
 
 	default:

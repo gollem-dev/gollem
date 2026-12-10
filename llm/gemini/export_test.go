@@ -1,6 +1,8 @@
 package gemini
 
 import (
+	"context"
+
 	"github.com/gollem-dev/gollem"
 	"google.golang.org/genai"
 )
@@ -82,4 +84,17 @@ func SetSessionConfig(s *Session, config *genai.GenerateContentConfig) {
 // SetSessionCfg sets the cfg for testing
 func SetSessionCfg(s *Session, cfg gollem.SessionConfig) {
 	s.cfg = cfg
+}
+
+// LiveConn is the connection interface of a live session.
+type LiveConn = liveConn
+
+// SetLiveConnector replaces the Live API connection of c.
+func SetLiveConnector(c *Client, connect func(ctx context.Context, model string, config *genai.LiveConnectConfig) (LiveConn, error)) {
+	c.liveConnector = connect
+}
+
+// SetGenAIClient sets the underlying genai client of c.
+func SetGenAIClient(c *Client, client *genai.Client) {
+	c.client = client
 }

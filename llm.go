@@ -102,6 +102,12 @@ type Response struct {
 	// on the response for the event that carried it.
 	Refusal *Refusal
 
+	// CancelledFunctionCalls holds the IDs of earlier function calls that the
+	// provider asked the client to cancel, such as the toolCallCancellation
+	// message of the Gemini Live API. The agent cancels the asynchronous calls
+	// with these IDs and does not deliver their results.
+	CancelledFunctionCalls []string
+
 	// Error is an error that occurred during the generation for streaming response.
 	Error error
 }
@@ -138,7 +144,7 @@ type Refusal struct {
 }
 
 func (r *Response) HasData() bool {
-	return len(r.Texts) > 0 || len(r.Thoughts) > 0 || len(r.FunctionCalls) > 0 || r.Error != nil
+	return len(r.Texts) > 0 || len(r.Thoughts) > 0 || len(r.FunctionCalls) > 0 || len(r.CancelledFunctionCalls) > 0 || r.Error != nil
 }
 
 type Input interface {
@@ -178,6 +184,14 @@ type FunctionResponse struct {
 	Name  string
 	Data  map[string]any
 	Error error
+
+	// Running reports that the call is still running: this is the first
+	// result of a native asynchronous tool call, and a later FunctionResponse
+	// with the same ID carries the final result. The agent sets it only for a
+	// session that implements AsyncToolSession; each such session encodes it
+	// in its provider's protocol (for example a Claude tool_result with status
+	// "running") or does not send it when the protocol has no running result.
+	Running bool
 }
 
 func (f FunctionResponse) isInput() restrictedValue {
@@ -205,6 +219,10 @@ func (f FunctionResponse) LogValue() slog.Value {
 
 	if f.Error != nil {
 		attrs = append(attrs, slog.String("error", f.Error.Error()))
+	}
+
+	if f.Running {
+		attrs = append(attrs, slog.Bool("running", true))
 	}
 
 	return slog.GroupValue(attrs...)
