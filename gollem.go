@@ -652,6 +652,16 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 			}
 		}
 
+		// Every call of the response was asynchronous and needs nothing
+		// more (its result was delivered, or the provider cancelled it), so
+		// the model's turn has ended. The strategy sees the response as a
+		// final answer, as it sees any response without calls.
+		if async != nil && output != nil && len(output.FunctionCalls) > 0 && len(newInput) == 0 {
+			ended := *output
+			ended.FunctionCalls = nil
+			output = &ended
+		}
+
 		lastResponse = output
 		nextInput = newInput
 	}

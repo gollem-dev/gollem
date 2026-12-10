@@ -448,23 +448,30 @@ func TestAsyncToolCompletionDuringInference(t *testing.T) {
 		return nil, nil
 	}}
 
-	rec := trace.New()
+	// The runtime reports the completion after it has recorded the result,
+	// so the model's turn ends only once the result is ready.
+	rec := &completionHandler{Recorder: trace.New(), done: done}
 	agent := gollem.New(newNativeClient(script.native()),
 		gollem.WithTools(slow, quick),
 		gollem.WithAsyncTools("slow"),
-		gollem.WithToolMiddleware(func(next gollem.ToolHandler) gollem.ToolHandler {
-			return func(ctx context.Context, req *gollem.ToolExecRequest) (*gollem.ToolExecResponse, error) {
-				resp, err := next(ctx, req)
-				if req.Tool.Name == "slow" {
-					close(done)
-				}
-				return resp, err
-			}
-		}),
 		gollem.WithTrace(rec),
 	)
 	_, err := agent.Execute(context.Background(), gollem.Text("go"))
 	gt.NoError(t, err)
+}
+
+// completionHandler closes done when an asynchronous call completes.
+type completionHandler struct {
+	*trace.Recorder
+	done chan struct{}
+	once sync.Once
+}
+
+func (h *completionHandler) AddEvent(ctx context.Context, kind string, data any) {
+	h.Recorder.AddEvent(ctx, kind, data)
+	if ev, ok := data.(gollem.AsyncToolEvent); ok && ev.Event == "completed" {
+		h.once.Do(func() { close(h.done) })
+	}
 }
 
 func TestAsyncToolMiddlewareAndTrace(t *testing.T) {
