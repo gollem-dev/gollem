@@ -1,0 +1,116 @@
+// Package asynctest provides tools for testing asynchronous tool calls
+// deterministically: a tool that blocks until the test releases it, so a test
+// can control the order in which calls finish without sleeping.
+package asynctest
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gollem-dev/gollem"
+)
+
+// Timeout bounds every blocking step of a test.
+const Timeout = 10 * time.Second
+
+// BarrierTool blocks in Run until Release is called or its context ends.
+type BarrierTool struct {
+	name    string
+	result  map[string]any
+	release chan struct{}
+	once    sync.Once
+	started chan struct{}
+	start   sync.Once
+	calls   atomic.Int32
+	done    atomic.Bool
+}
+
+// NewBarrierTool returns a BarrierTool that returns result once released.
+func NewBarrierTool(name string, result map[string]any) *BarrierTool {
+	return &BarrierTool{
+		name:    name,
+		result:  result,
+		release: make(chan struct{}),
+		started: make(chan struct{}),
+	}
+}
+
+// Spec implements gollem.Tool.
+func (t *BarrierTool) Spec() gollem.ToolSpec {
+	return gollem.ToolSpec{
+		Name:        t.name,
+		Description: "A slow tool used by tests.",
+		Parameters: map[string]*gollem.Parameter{
+			"query": {Type: gollem.TypeString, Description: "What to look up."},
+		},
+	}
+}
+
+// Run implements gollem.Tool.
+func (t *BarrierTool) Run(ctx context.Context, args map[string]any) (map[string]any, error) {
+	t.calls.Add(1)
+	t.start.Do(func() { close(t.started) })
+	select {
+	case <-t.release:
+		t.done.Store(true)
+		return t.result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Release lets Run return its result.
+func (t *BarrierTool) Release() {
+	t.once.Do(func() { close(t.release) })
+}
+
+// WaitStarted fails the test unless Run starts within Timeout.
+func (t *BarrierTool) WaitStarted(tb testing.TB) {
+	tb.Helper()
+	select {
+	case <-t.started:
+	case <-time.After(Timeout):
+		tb.Fatalf("%s did not start", t.name)
+	}
+}
+
+// Calls returns how many times Run was called.
+func (t *BarrierTool) Calls() int { return int(t.calls.Load()) }
+
+// Done reports whether Run has returned its result.
+func (t *BarrierTool) Done() bool { return t.done.Load() }
+
+// QuickTool returns its result at once.
+type QuickTool struct {
+	name   string
+	result map[string]any
+	calls  atomic.Int32
+}
+
+// NewQuickTool returns a QuickTool.
+func NewQuickTool(name string, result map[string]any) *QuickTool {
+	return &QuickTool{name: name, result: result}
+}
+
+// Spec implements gollem.Tool.
+func (t *QuickTool) Spec() gollem.ToolSpec {
+	return gollem.ToolSpec{
+		Name:        t.name,
+		Description: "A fast tool used by tests.",
+		Parameters: map[string]*gollem.Parameter{
+			"query": {Type: gollem.TypeString, Description: "What to analyze."},
+		},
+	}
+}
+
+// Run implements gollem.Tool.
+func (t *QuickTool) Run(ctx context.Context, args map[string]any) (map[string]any, error) {
+	t.calls.Add(1)
+	return t.result, nil
+}
+
+// Calls returns how many times Run was called.
+func (t *QuickTool) Calls() int { return int(t.calls.Load()) }

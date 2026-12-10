@@ -8,6 +8,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/gollem-dev/gollem"
 	"github.com/gollem-dev/gollem/internal/convert"
@@ -52,6 +53,11 @@ type responsesSession struct {
 	messages []gollem.Message
 	// issuer identifies this session as the issuer of provider-bound data.
 	issuer gollem.Issuer
+
+	// streamedAsync holds the IDs of asynchronous calls delivered while a
+	// response is still streamed, before the response is added to messages.
+	streamedAsyncMu sync.Mutex
+	streamedAsync   map[string]bool
 }
 
 // reasoningMeta is stored in MessageContent.Provider.Data of a thinking content
@@ -79,6 +85,8 @@ type responseOutputItem struct {
 	openai.ResponseOutputItem
 	EncryptedContent string `json:"encrypted_content,omitempty"`
 	Phase            string `json:"phase,omitempty"`
+	// Async is set on a function_call item the model made asynchronously.
+	Async bool `json:"async,omitempty"`
 }
 
 type responseReasoningItem struct {
@@ -93,6 +101,8 @@ type responseFunctionCallItem struct {
 	CallID    string `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
+	// Async is sent back as the API returned it on the function_call item.
+	Async bool `json:"async,omitempty"`
 }
 
 // responseTurn is the result of one Responses API call.
@@ -125,6 +135,16 @@ func newResponsesSession(apiClient responsesAPI, model, clientSystemPrompt strin
 	tools := make([]openai.Tool, len(cfg.Tools()))
 	for i, tool := range cfg.Tools() {
 		tools[i] = convertTool(tool)
+	}
+
+	if len(cfg.AsyncTools()) > 0 {
+		for _, tool := range tools {
+			if tool.Function.Name == waitToolName {
+				return nil, goerr.Wrap(gollem.ErrToolNameConflict,
+					"a tool named "+waitToolName+" cannot be declared with native asynchronous tools; rename it",
+					goerr.V("tool_name", waitToolName))
+			}
+		}
 	}
 
 	var messages []gollem.Message
@@ -231,13 +251,27 @@ func (s *responsesSession) buildRequest(systemPrompt string, opts ...gollem.Gene
 	if s.params.ReasoningEffort != "" {
 		req.Reasoning = &openai.ResponseReasoning{Effort: s.params.ReasoningEffort}
 	}
-	for _, tool := range s.tools {
+	tools := s.tools
+	if len(s.cfg.AsyncTools()) > 0 {
+		tools = make([]openai.Tool, 0, len(s.tools)+1)
+		for _, tool := range s.tools {
+			if s.cfg.IsAsyncTool(tool.Function.Name) {
+				tool = asyncFunctionTool(tool)
+			}
+			tools = append(tools, tool)
+		}
+		tools = append(tools, waitFunctionTool())
+	}
+	for _, tool := range tools {
 		responseTool := openai.NewResponseFunctionTool(*tool.Function)
 		// The Responses API treats a function tool without "strict" as strict,
 		// which makes every optional parameter required. The tool schemas are
 		// written for non-strict use, as on Chat Completions, so strict is sent
 		// as false explicitly; NewResponseFunctionTool omits a false value.
 		responseTool.Parameters["strict"] = false
+		if s.cfg.IsAsyncTool(tool.Function.Name) {
+			responseTool.Parameters["async"] = true
+		}
 		req.Tools = append(req.Tools, responseTool)
 	}
 
@@ -682,6 +716,11 @@ func inputsToMessages(inputs []gollem.Input) ([]gollem.Message, error) {
 		case gollem.PDF:
 			content, err = gollem.NewPDFContent(v.Data(), "")
 		case gollem.FunctionResponse:
+			if v.Running {
+				// An asynchronous call gets no function_call_output until
+				// its work is done; the model already knows it is running.
+				continue
+			}
 			flushUser()
 			response := v.Data
 			if response == nil {
@@ -805,11 +844,16 @@ func toResponseInput(messages []gollem.Message) ([]any, error) {
 				if err != nil {
 					return nil, goerr.Wrap(err, "failed to encode tool call arguments", goerr.V("call_id", call.ID))
 				}
+				meta, err := unmarshalCallMeta(content.Provider)
+				if err != nil {
+					return nil, err
+				}
 				items = append(items, responseFunctionCallItem{
 					Type:      responseItemFunctionCall,
 					CallID:    call.ID,
 					Name:      call.Name,
 					Arguments: args,
+					Async:     meta.Async,
 				})
 
 			case gollem.MessageContentTypeToolResponse:
@@ -817,6 +861,12 @@ func toResponseInput(messages []gollem.Message) ([]any, error) {
 				resp, err := content.GetToolResponseContent()
 				if err != nil {
 					return nil, goerr.Wrap(err, "failed to get tool response content")
+				}
+				if resp.Running {
+					// A running result of another provider's protocol. The
+					// Responses API has none: the call stays without output
+					// until its final result.
+					continue
 				}
 				output, err := convert.StringifyJSONArguments(resp.Response)
 				if err != nil {
@@ -990,14 +1040,28 @@ func outputItemsToTurn(items []responseOutputItem, issuer gollem.Issuer) (*respo
 				}
 				args = decoded
 			}
+			callArgs := args
+			if item.Async {
+				// The task handle belongs to the protocol; the tool does not
+				// declare it. The history keeps it, so that the item is sent
+				// back as the API returned it.
+				callArgs = withoutTaskHandle(args)
+			}
 			turn.functionCalls = append(turn.functionCalls, &gollem.FunctionCall{
 				ID:        item.CallID,
 				Name:      item.Name,
-				Arguments: args,
+				Arguments: callArgs,
 			})
 			mc, err := gollem.NewToolCallContent(item.CallID, item.Name, args)
 			if err != nil {
 				return nil, goerr.Wrap(err, "failed to create tool call content", goerr.V("call_id", item.CallID))
+			}
+			if item.Async {
+				meta, err := json.Marshal(callMeta{Async: true})
+				if err != nil {
+					return nil, goerr.Wrap(err, "failed to marshal function call meta", goerr.V("call_id", item.CallID))
+				}
+				mc.Provider = &gollem.ProviderData{Issuer: issuer, Data: meta}
 			}
 			turn.message.Contents = append(turn.message.Contents, mc)
 		}

@@ -82,6 +82,10 @@ type Client struct {
 	// useResponsesAPI makes sessions call /v1/responses instead of
 	// /v1/chat/completions.
 	useResponsesAPI bool
+
+	// nativeAsyncTools enables the Responses API async function calling
+	// protocol. See WithNativeAsyncTools.
+	nativeAsyncTools bool
 }
 
 const (

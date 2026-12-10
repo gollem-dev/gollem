@@ -766,3 +766,436 @@ func (mock *StrategyMock) ToolsCalls() []struct {
 	mock.lockTools.RUnlock()
 	return calls
 }
+
+// AsyncToolSessionMock is a mock implementation of gollem.AsyncToolSession.
+//
+//	func TestSomethingThatUsesAsyncToolSession(t *testing.T) {
+//
+//		// make and configure a mocked gollem.AsyncToolSession
+//		mockedAsyncToolSession := &AsyncToolSessionMock{
+//			AppendHistoryFunc: func(history *gollem.History) error {
+//				panic("mock out the AppendHistory method")
+//			},
+//			AsyncToolWaitFunc: func(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait {
+//				panic("mock out the AsyncToolWait method")
+//			},
+//			AsyncToolWaitResultFunc: func(wait *gollem.AsyncToolWait, result gollem.AsyncToolWaitResult) gollem.FunctionResponse {
+//				panic("mock out the AsyncToolWaitResult method")
+//			},
+//			CountTokenFunc: func(ctx context.Context, input ...gollem.Input) (int, error) {
+//				panic("mock out the CountToken method")
+//			},
+//			GenerateFunc: func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (*gollem.Response, error) {
+//				panic("mock out the Generate method")
+//			},
+//			HistoryFunc: func() (*gollem.History, error) {
+//				panic("mock out the History method")
+//			},
+//			IsAsyncToolCallFunc: func(call *gollem.FunctionCall) bool {
+//				panic("mock out the IsAsyncToolCall method")
+//			},
+//			StreamFunc: func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error) {
+//				panic("mock out the Stream method")
+//			},
+//		}
+//
+//		// use mockedAsyncToolSession in code that requires gollem.AsyncToolSession
+//		// and then make assertions.
+//
+//	}
+type AsyncToolSessionMock struct {
+	// AppendHistoryFunc mocks the AppendHistory method.
+	AppendHistoryFunc func(history *gollem.History) error
+
+	// AsyncToolWaitFunc mocks the AsyncToolWait method.
+	AsyncToolWaitFunc func(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait
+
+	// AsyncToolWaitResultFunc mocks the AsyncToolWaitResult method.
+	AsyncToolWaitResultFunc func(wait *gollem.AsyncToolWait, result gollem.AsyncToolWaitResult) gollem.FunctionResponse
+
+	// CountTokenFunc mocks the CountToken method.
+	CountTokenFunc func(ctx context.Context, input ...gollem.Input) (int, error)
+
+	// GenerateFunc mocks the Generate method.
+	GenerateFunc func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (*gollem.Response, error)
+
+	// HistoryFunc mocks the History method.
+	HistoryFunc func() (*gollem.History, error)
+
+	// IsAsyncToolCallFunc mocks the IsAsyncToolCall method.
+	IsAsyncToolCallFunc func(call *gollem.FunctionCall) bool
+
+	// StreamFunc mocks the Stream method.
+	StreamFunc func(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error)
+
+	// calls tracks calls to the methods.
+	calls struct {
+		// AppendHistory holds details about calls to the AppendHistory method.
+		AppendHistory []struct {
+			// History is the history argument value.
+			History *gollem.History
+		}
+		// AsyncToolWait holds details about calls to the AsyncToolWait method.
+		AsyncToolWait []struct {
+			// Call is the call argument value.
+			Call *gollem.FunctionCall
+			// Resp is the resp argument value.
+			Resp *gollem.Response
+		}
+		// AsyncToolWaitResult holds details about calls to the AsyncToolWaitResult method.
+		AsyncToolWaitResult []struct {
+			// Wait is the wait argument value.
+			Wait *gollem.AsyncToolWait
+			// Result is the result argument value.
+			Result gollem.AsyncToolWaitResult
+		}
+		// CountToken holds details about calls to the CountToken method.
+		CountToken []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Input is the input argument value.
+			Input []gollem.Input
+		}
+		// Generate holds details about calls to the Generate method.
+		Generate []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Input is the input argument value.
+			Input []gollem.Input
+			// Opts is the opts argument value.
+			Opts []gollem.GenerateOption
+		}
+		// History holds details about calls to the History method.
+		History []struct {
+		}
+		// IsAsyncToolCall holds details about calls to the IsAsyncToolCall method.
+		IsAsyncToolCall []struct {
+			// Call is the call argument value.
+			Call *gollem.FunctionCall
+		}
+		// Stream holds details about calls to the Stream method.
+		Stream []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Input is the input argument value.
+			Input []gollem.Input
+			// Opts is the opts argument value.
+			Opts []gollem.GenerateOption
+		}
+	}
+	lockAppendHistory       sync.RWMutex
+	lockAsyncToolWait       sync.RWMutex
+	lockAsyncToolWaitResult sync.RWMutex
+	lockCountToken          sync.RWMutex
+	lockGenerate            sync.RWMutex
+	lockHistory             sync.RWMutex
+	lockIsAsyncToolCall     sync.RWMutex
+	lockStream              sync.RWMutex
+}
+
+// AppendHistory calls AppendHistoryFunc.
+func (mock *AsyncToolSessionMock) AppendHistory(history *gollem.History) error {
+	callInfo := struct {
+		History *gollem.History
+	}{
+		History: history,
+	}
+	mock.lockAppendHistory.Lock()
+	mock.calls.AppendHistory = append(mock.calls.AppendHistory, callInfo)
+	mock.lockAppendHistory.Unlock()
+	if mock.AppendHistoryFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.AppendHistoryFunc(history)
+}
+
+// AppendHistoryCalls gets all the calls that were made to AppendHistory.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.AppendHistoryCalls())
+func (mock *AsyncToolSessionMock) AppendHistoryCalls() []struct {
+	History *gollem.History
+} {
+	var calls []struct {
+		History *gollem.History
+	}
+	mock.lockAppendHistory.RLock()
+	calls = mock.calls.AppendHistory
+	mock.lockAppendHistory.RUnlock()
+	return calls
+}
+
+// AsyncToolWait calls AsyncToolWaitFunc.
+func (mock *AsyncToolSessionMock) AsyncToolWait(call *gollem.FunctionCall, resp *gollem.Response) *gollem.AsyncToolWait {
+	callInfo := struct {
+		Call *gollem.FunctionCall
+		Resp *gollem.Response
+	}{
+		Call: call,
+		Resp: resp,
+	}
+	mock.lockAsyncToolWait.Lock()
+	mock.calls.AsyncToolWait = append(mock.calls.AsyncToolWait, callInfo)
+	mock.lockAsyncToolWait.Unlock()
+	if mock.AsyncToolWaitFunc == nil {
+		var (
+			asyncToolWaitOut *gollem.AsyncToolWait
+		)
+		return asyncToolWaitOut
+	}
+	return mock.AsyncToolWaitFunc(call, resp)
+}
+
+// AsyncToolWaitCalls gets all the calls that were made to AsyncToolWait.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.AsyncToolWaitCalls())
+func (mock *AsyncToolSessionMock) AsyncToolWaitCalls() []struct {
+	Call *gollem.FunctionCall
+	Resp *gollem.Response
+} {
+	var calls []struct {
+		Call *gollem.FunctionCall
+		Resp *gollem.Response
+	}
+	mock.lockAsyncToolWait.RLock()
+	calls = mock.calls.AsyncToolWait
+	mock.lockAsyncToolWait.RUnlock()
+	return calls
+}
+
+// AsyncToolWaitResult calls AsyncToolWaitResultFunc.
+func (mock *AsyncToolSessionMock) AsyncToolWaitResult(wait *gollem.AsyncToolWait, result gollem.AsyncToolWaitResult) gollem.FunctionResponse {
+	callInfo := struct {
+		Wait   *gollem.AsyncToolWait
+		Result gollem.AsyncToolWaitResult
+	}{
+		Wait:   wait,
+		Result: result,
+	}
+	mock.lockAsyncToolWaitResult.Lock()
+	mock.calls.AsyncToolWaitResult = append(mock.calls.AsyncToolWaitResult, callInfo)
+	mock.lockAsyncToolWaitResult.Unlock()
+	if mock.AsyncToolWaitResultFunc == nil {
+		var (
+			functionResponseOut gollem.FunctionResponse
+		)
+		return functionResponseOut
+	}
+	return mock.AsyncToolWaitResultFunc(wait, result)
+}
+
+// AsyncToolWaitResultCalls gets all the calls that were made to AsyncToolWaitResult.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.AsyncToolWaitResultCalls())
+func (mock *AsyncToolSessionMock) AsyncToolWaitResultCalls() []struct {
+	Wait   *gollem.AsyncToolWait
+	Result gollem.AsyncToolWaitResult
+} {
+	var calls []struct {
+		Wait   *gollem.AsyncToolWait
+		Result gollem.AsyncToolWaitResult
+	}
+	mock.lockAsyncToolWaitResult.RLock()
+	calls = mock.calls.AsyncToolWaitResult
+	mock.lockAsyncToolWaitResult.RUnlock()
+	return calls
+}
+
+// CountToken calls CountTokenFunc.
+func (mock *AsyncToolSessionMock) CountToken(ctx context.Context, input ...gollem.Input) (int, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Input []gollem.Input
+	}{
+		Ctx:   ctx,
+		Input: input,
+	}
+	mock.lockCountToken.Lock()
+	mock.calls.CountToken = append(mock.calls.CountToken, callInfo)
+	mock.lockCountToken.Unlock()
+	if mock.CountTokenFunc == nil {
+		var (
+			nOut   int
+			errOut error
+		)
+		return nOut, errOut
+	}
+	return mock.CountTokenFunc(ctx, input...)
+}
+
+// CountTokenCalls gets all the calls that were made to CountToken.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.CountTokenCalls())
+func (mock *AsyncToolSessionMock) CountTokenCalls() []struct {
+	Ctx   context.Context
+	Input []gollem.Input
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Input []gollem.Input
+	}
+	mock.lockCountToken.RLock()
+	calls = mock.calls.CountToken
+	mock.lockCountToken.RUnlock()
+	return calls
+}
+
+// Generate calls GenerateFunc.
+func (mock *AsyncToolSessionMock) Generate(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (*gollem.Response, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Input []gollem.Input
+		Opts  []gollem.GenerateOption
+	}{
+		Ctx:   ctx,
+		Input: input,
+		Opts:  opts,
+	}
+	mock.lockGenerate.Lock()
+	mock.calls.Generate = append(mock.calls.Generate, callInfo)
+	mock.lockGenerate.Unlock()
+	if mock.GenerateFunc == nil {
+		var (
+			responseOut *gollem.Response
+			errOut      error
+		)
+		return responseOut, errOut
+	}
+	return mock.GenerateFunc(ctx, input, opts...)
+}
+
+// GenerateCalls gets all the calls that were made to Generate.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.GenerateCalls())
+func (mock *AsyncToolSessionMock) GenerateCalls() []struct {
+	Ctx   context.Context
+	Input []gollem.Input
+	Opts  []gollem.GenerateOption
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Input []gollem.Input
+		Opts  []gollem.GenerateOption
+	}
+	mock.lockGenerate.RLock()
+	calls = mock.calls.Generate
+	mock.lockGenerate.RUnlock()
+	return calls
+}
+
+// History calls HistoryFunc.
+func (mock *AsyncToolSessionMock) History() (*gollem.History, error) {
+	callInfo := struct {
+	}{}
+	mock.lockHistory.Lock()
+	mock.calls.History = append(mock.calls.History, callInfo)
+	mock.lockHistory.Unlock()
+	if mock.HistoryFunc == nil {
+		var (
+			historyOut *gollem.History
+			errOut     error
+		)
+		return historyOut, errOut
+	}
+	return mock.HistoryFunc()
+}
+
+// HistoryCalls gets all the calls that were made to History.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.HistoryCalls())
+func (mock *AsyncToolSessionMock) HistoryCalls() []struct {
+} {
+	var calls []struct {
+	}
+	mock.lockHistory.RLock()
+	calls = mock.calls.History
+	mock.lockHistory.RUnlock()
+	return calls
+}
+
+// IsAsyncToolCall calls IsAsyncToolCallFunc.
+func (mock *AsyncToolSessionMock) IsAsyncToolCall(call *gollem.FunctionCall) bool {
+	callInfo := struct {
+		Call *gollem.FunctionCall
+	}{
+		Call: call,
+	}
+	mock.lockIsAsyncToolCall.Lock()
+	mock.calls.IsAsyncToolCall = append(mock.calls.IsAsyncToolCall, callInfo)
+	mock.lockIsAsyncToolCall.Unlock()
+	if mock.IsAsyncToolCallFunc == nil {
+		var (
+			bOut bool
+		)
+		return bOut
+	}
+	return mock.IsAsyncToolCallFunc(call)
+}
+
+// IsAsyncToolCallCalls gets all the calls that were made to IsAsyncToolCall.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.IsAsyncToolCallCalls())
+func (mock *AsyncToolSessionMock) IsAsyncToolCallCalls() []struct {
+	Call *gollem.FunctionCall
+} {
+	var calls []struct {
+		Call *gollem.FunctionCall
+	}
+	mock.lockIsAsyncToolCall.RLock()
+	calls = mock.calls.IsAsyncToolCall
+	mock.lockIsAsyncToolCall.RUnlock()
+	return calls
+}
+
+// Stream calls StreamFunc.
+func (mock *AsyncToolSessionMock) Stream(ctx context.Context, input []gollem.Input, opts ...gollem.GenerateOption) (<-chan *gollem.Response, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Input []gollem.Input
+		Opts  []gollem.GenerateOption
+	}{
+		Ctx:   ctx,
+		Input: input,
+		Opts:  opts,
+	}
+	mock.lockStream.Lock()
+	mock.calls.Stream = append(mock.calls.Stream, callInfo)
+	mock.lockStream.Unlock()
+	if mock.StreamFunc == nil {
+		var (
+			responseChOut <-chan *gollem.Response
+			errOut        error
+		)
+		return responseChOut, errOut
+	}
+	return mock.StreamFunc(ctx, input, opts...)
+}
+
+// StreamCalls gets all the calls that were made to Stream.
+// Check the length with:
+//
+//	len(mockedAsyncToolSession.StreamCalls())
+func (mock *AsyncToolSessionMock) StreamCalls() []struct {
+	Ctx   context.Context
+	Input []gollem.Input
+	Opts  []gollem.GenerateOption
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Input []gollem.Input
+		Opts  []gollem.GenerateOption
+	}
+	mock.lockStream.RLock()
+	calls = mock.calls.Stream
+	mock.lockStream.RUnlock()
+	return calls
+}
