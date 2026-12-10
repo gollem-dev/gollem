@@ -72,16 +72,25 @@ type asyncTask struct {
 	call *FunctionCall
 	tool Tool
 
+	// stop is closed to cancel the call; stopOnce guards closing it.
+	stop     chan struct{}
+	stopOnce sync.Once
+
 	// The fields below are guarded by asyncRuntime.mu.
 	state     asyncTaskState
 	delivery  asyncDelivery
 	result    FunctionResponse
 	startedAt time.Time
 	endedAt   time.Time
-	cancel    context.CancelFunc
 	// seq orders terminal transitions, so results are delivered in the order
 	// the calls finished.
 	seq uint64
+}
+
+// requestStop cancels the call's context. It may be called any number of
+// times, before or after the call starts running.
+func (t *asyncTask) requestStop() {
+	t.stopOnce.Do(func() { close(t.stop) })
 }
 
 // asyncRuntime runs the asynchronous tool calls of one Execute. It owns every
@@ -212,18 +221,7 @@ func (r *asyncRuntime) start(call *FunctionCall, tool Tool) (task *asyncTask, st
 		state:     asyncTaskPending,
 		delivery:  deliveryNone,
 		startedAt: time.Now(),
-	}
-	// t.cancel is called by the worker goroutine below when the call ends,
-	// and by cancelTask. Each branch stores it in the task directly.
-	var taskCtx context.Context
-	if r.timeout > 0 {
-		var cancel context.CancelFunc
-		taskCtx, cancel = context.WithTimeout(r.ctx, r.timeout)
-		t.cancel = cancel
-	} else {
-		var cancel context.CancelFunc
-		taskCtx, cancel = context.WithCancel(r.ctx)
-		t.cancel = cancel
+		stop:      make(chan struct{}),
 	}
 	r.tasks[t.id] = t
 	if call.ID != "" {
@@ -235,8 +233,29 @@ func (r *asyncRuntime) start(call *FunctionCall, tool Tool) (task *asyncTask, st
 	r.mu.Unlock()
 
 	r.event("started", t, 0, pending)
+	go r.runTask(t)
+
+	return t, true, nil
+}
+
+// runTask runs one call. It owns the call's context: the context ends when the
+// runtime closes, when the call is stopped with requestStop, or when the
+// per-call timeout passes. The caller has added 2 to r.wg: one for runTask and one
+// for the watcher it starts.
+func (r *asyncRuntime) runTask(t *asyncTask) {
+	defer r.wg.Done()
+
+	ctx, cancel := context.WithCancel(r.ctx)
+	defer cancel()
+	taskCtx := ctx
+	if r.timeout > 0 {
+		var cancelTimeout context.CancelFunc
+		taskCtx, cancelTimeout = context.WithTimeout(ctx, r.timeout)
+		defer cancelTimeout()
+	}
 
 	exited := make(chan struct{})
+	defer close(exited)
 
 	// The terminal state of a call whose context ends (timeout or
 	// cancellation) is set at that moment, not when Tool.Run returns:
@@ -244,44 +263,44 @@ func (r *asyncRuntime) start(call *FunctionCall, tool Tool) (task *asyncTask, st
 	// that ignores it before telling the model.
 	go func() {
 		defer r.wg.Done()
-		select {
-		case <-taskCtx.Done():
-			r.finishStopped(t, taskCtx)
-		case <-exited:
+		stop := t.stop
+		for {
+			select {
+			case <-stop:
+				cancel()
+				stop = nil
+			case <-taskCtx.Done():
+				r.finishStopped(t, taskCtx)
+				return
+			case <-exited:
+				return
+			}
 		}
 	}()
 
-	go func() {
-		defer r.wg.Done()
-		defer t.cancel()
-		defer close(exited)
+	select {
+	case r.sem <- struct{}{}:
+	case <-taskCtx.Done():
+		r.finishStopped(t, taskCtx)
+		return
+	}
+	defer func() { <-r.sem }()
 
-		select {
-		case r.sem <- struct{}{}:
-		case <-taskCtx.Done():
-			r.finishStopped(t, taskCtx)
-			return
-		}
-		defer func() { <-r.sem }()
-
-		if !r.setRunning(t) {
-			return
-		}
-		resp := r.execute(taskCtx, t)
-		if taskCtx.Err() != nil {
-			// The outcome was already reported as cancelled or timed out
-			// (or is about to be); a late return must not replace it.
-			r.finishStopped(t, taskCtx)
-			return
-		}
-		state := asyncTaskCompleted
-		if resp.Error != nil {
-			state = asyncTaskFailed
-		}
-		r.finish(t, state, resp)
-	}()
-
-	return t, true, nil
+	if !r.setRunning(t) {
+		return
+	}
+	resp := r.execute(taskCtx, t)
+	if taskCtx.Err() != nil {
+		// The outcome was already reported as cancelled or timed out (or is
+		// about to be); a late return must not replace it.
+		r.finishStopped(t, taskCtx)
+		return
+	}
+	state := asyncTaskCompleted
+	if resp.Error != nil {
+		state = asyncTaskFailed
+	}
+	r.finish(t, state, resp)
 }
 
 // finishStopped ends t as cancelled or timed out, according to why ctx ended.
@@ -555,20 +574,20 @@ func (r *asyncRuntime) waitLate(ctx context.Context, match func(*asyncTask) bool
 // drops their results: the provider has told the model they did not happen.
 func (r *asyncRuntime) suppress(callIDs []string) {
 	r.mu.Lock()
-	var cancels []context.CancelFunc
+	var stopped []*asyncTask
 	for _, id := range callIDs {
 		t, ok := r.byCall[id]
 		if !ok || t.delivery == deliveryResultSent {
 			continue
 		}
 		t.delivery = deliverySuppressed
-		cancels = append(cancels, t.cancel)
+		stopped = append(stopped, t)
 	}
 	r.notifyLocked()
 	r.mu.Unlock()
 
-	for _, cancel := range cancels {
-		cancel()
+	for _, t := range stopped {
+		t.requestStop()
 	}
 }
 
@@ -581,7 +600,7 @@ func (r *asyncRuntime) cancelTask(t *asyncTask) bool {
 	if terminal {
 		return false
 	}
-	t.cancel()
+	t.requestStop()
 	return true
 }
 
