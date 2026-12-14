@@ -150,9 +150,10 @@ func NewSSE(ctx context.Context, baseURL string, options ...SSEOption) (*Client,
 type SSEOption func(*Client)
 
 // WithSSEHeaders sets the headers for the MCP client. It replaces the existing headers setting.
+// The map is copied, so changes made to it after this call have no effect.
 func WithSSEHeaders(headers map[string]string) SSEOption {
 	return func(m *Client) {
-		m.headers = headers
+		m.headers = maps.Clone(headers)
 	}
 }
 
@@ -175,9 +176,10 @@ func WithSSEClientInfo(name, version string) SSEOption {
 type StreamableHTTPOption func(*Client)
 
 // WithStreamableHTTPHeaders sets the headers for the MCP client. It replaces the existing headers setting.
+// The map is copied, so changes made to it after this call have no effect.
 func WithStreamableHTTPHeaders(headers map[string]string) StreamableHTTPOption {
 	return func(m *Client) {
-		m.headers = headers
+		m.headers = maps.Clone(headers)
 	}
 }
 
@@ -266,15 +268,10 @@ func (c *Client) httpClientWithHeaders() *http.Client {
 		base = http.DefaultTransport
 	}
 
-	headers := make(map[string]string, len(c.headers))
-	for name, value := range c.headers {
-		headers[name] = value
-	}
-
 	client := *configured
 	client.Transport = &headerRoundTripper{
 		base:    base,
-		headers: headers,
+		headers: c.headers,
 		scheme:  endpoint.Scheme,
 		host:    endpoint.Host,
 	}
