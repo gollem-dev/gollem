@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 
 	"github.com/gollem-dev/gollem"
@@ -193,6 +196,91 @@ func WithStreamableHTTPClientInfo(name, version string) StreamableHTTPOption {
 	}
 }
 
+// headerRoundTripper adds the configured headers to requests addressed
+// to the configured MCP endpoint's origin (scheme and host, including
+// the port). The headers are set on a clone of the request, so a header
+// already present on the request is replaced by the configured value.
+//
+// Requests to any other origin are passed through unchanged. This
+// matters on redirects and on the endpoint URL an SSE server returns:
+// net/http withholds sensitive headers such as Authorization from a
+// redirect to another host, and a RoundTripper runs below that logic on
+// every hop, so adding the headers unconditionally would hand them to
+// whichever host a redirect points at.
+type headerRoundTripper struct {
+	base    http.RoundTripper
+	headers map[string]string
+	scheme  string
+	host    string
+}
+
+func (t *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL == nil || req.URL.Scheme != t.scheme || req.URL.Host != t.host {
+		return t.base.RoundTrip(req)
+	}
+
+	cloned := req.Clone(req.Context())
+	if cloned.Header == nil {
+		cloned.Header = make(http.Header)
+	}
+	// Set in sorted order so that two configured keys differing only in
+	// case resolve to the same winner on every request.
+	for _, name := range slices.Sorted(maps.Keys(t.headers)) {
+		cloned.Header.Set(name, t.headers[name])
+	}
+	return t.base.RoundTrip(cloned)
+}
+
+// CloseIdleConnections forwards to the base transport when it supports
+// it, so wrapping does not hide that optional interface from the client.
+func (t *headerRoundTripper) CloseIdleConnections() {
+	if base, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		base.CloseIdleConnections()
+	}
+}
+
+// httpClientWithHeaders returns an HTTP client that sends the headers
+// configured with WithSSEHeaders or WithStreamableHTTPHeaders to the
+// configured MCP endpoint. The configured client is copied, never
+// mutated, so a shared client such as http.DefaultClient is left
+// unchanged. When no headers are configured, or the endpoint URL cannot
+// be parsed (the connection attempt itself will report that), the
+// configured client is returned as is.
+func (c *Client) httpClientWithHeaders() *http.Client {
+	if len(c.headers) == 0 {
+		return c.httpClient
+	}
+
+	endpoint, err := url.Parse(c.baseURL)
+	if err != nil || endpoint.Host == "" {
+		return c.httpClient
+	}
+
+	configured := c.httpClient
+	if configured == nil {
+		configured = http.DefaultClient
+	}
+
+	base := configured.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+
+	headers := make(map[string]string, len(c.headers))
+	for name, value := range c.headers {
+		headers[name] = value
+	}
+
+	client := *configured
+	client.Transport = &headerRoundTripper{
+		base:    base,
+		headers: headers,
+		scheme:  endpoint.Scheme,
+		host:    endpoint.Host,
+	}
+	return &client
+}
+
 // NewStreamableHTTP creates a new MCP client for remote MCP server via Streamable HTTP.
 func NewStreamableHTTP(ctx context.Context, baseURL string, options ...StreamableHTTPOption) (*Client, error) {
 	client := &Client{
@@ -263,7 +351,7 @@ func (c *Client) initStreamableHTTP(ctx context.Context) error {
 	// Create StreamableHTTP transport
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:   c.baseURL,
-		HTTPClient: c.httpClient,
+		HTTPClient: c.httpClientWithHeaders(),
 	}
 
 	// Connect using StreamableHTTP transport
@@ -295,7 +383,7 @@ func (c *Client) initSSE(ctx context.Context) error {
 	// Create SSE transport
 	transport := &mcp.SSEClientTransport{
 		Endpoint:   c.baseURL,
-		HTTPClient: c.httpClient,
+		HTTPClient: c.httpClientWithHeaders(),
 	}
 
 	// Connect using SSE transport
