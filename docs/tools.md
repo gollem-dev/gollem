@@ -591,8 +591,22 @@ subagent := gollem.NewSubAgent(
   - Factory function returned `nil` agent
   - Use `errors.Is(err, gollem.ErrSubAgentFactory)` to detect
 
+## Asynchronous Tool Calls
+
+A slow tool can run in the background while the model keeps working. Name it with `WithAsyncTools`; every other tool still runs synchronously:
+
+```go
+agent := gollem.New(client,
+    gollem.WithTools(searchTool, summarizeTool),
+    gollem.WithAsyncTools("search"),
+)
+```
+
+gollem uses the provider's native protocol (Claude, the OpenAI Responses API, the Gemini Live API) when it is available, and emulates it with ordinary tools otherwise. The tool itself does not change: it receives a context that is cancelled when the call is stopped. See [Asynchronous Tool Calls](async-tools.md).
+
 ## Next Steps
 
+- Learn about [asynchronous tool calls](async-tools.md) for slow tools
 - Learn about [MCP server integration](mcp.md) for external tool integration
 - Check out [practical examples](examples.md) of tool usage
 - Review the [getting started guide](getting-started.md) for basic usage

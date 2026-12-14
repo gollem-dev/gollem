@@ -40,6 +40,10 @@ type VertexClient struct {
 	// issuerScope distinguishes this client's provider-bound data from data
 	// issued by another client of the same model. See WithVertexIssuerScope.
 	issuerScope string
+
+	// nativeAsyncTools enables native asynchronous tool calls. See
+	// WithVertexNativeAsyncTools.
+	nativeAsyncTools bool
 }
 
 // VertexOption is a function that configures a VertexClient.
@@ -263,7 +267,7 @@ func (s *VertexAnthropicSession) AppendHistory(h *gollem.History) error {
 
 // convertInputs converts gollem.Input to Claude messages and tool results
 func (s *VertexAnthropicSession) convertInputs(ctx context.Context, input ...gollem.Input) ([]anthropic.MessageParam, []anthropic.ContentBlockParamUnion, error) {
-	return convertGollemInputsToClaude(ctx, input...)
+	return convertGollemInputsToClaude(ctx, s.waitDeclared(), input...)
 }
 
 // Generate processes the input and generates a response with optional per-call overrides.
@@ -274,12 +278,9 @@ func (s *VertexAnthropicSession) Generate(ctx context.Context, input []gollem.In
 	}
 
 	// Convert gollem tools to anthropic tools
-	var tools []anthropic.ToolUnionParam
-	if len(s.cfg.Tools()) > 0 {
-		tools = make([]anthropic.ToolUnionParam, len(s.cfg.Tools()))
-		for i, tool := range s.cfg.Tools() {
-			tools[i] = convertTool(tool)
-		}
+	tools, err := s.requestTools()
+	if err != nil {
+		return nil, err
 	}
 
 	// The session history is updated only after the API call succeeds.
@@ -328,12 +329,9 @@ func (s *VertexAnthropicSession) Stream(ctx context.Context, input []gollem.Inpu
 	}
 
 	// Convert gollem tools to anthropic tools
-	var tools []anthropic.ToolUnionParam
-	if len(s.cfg.Tools()) > 0 {
-		tools = make([]anthropic.ToolUnionParam, len(s.cfg.Tools()))
-		for i, tool := range s.cfg.Tools() {
-			tools[i] = convertTool(tool)
-		}
+	tools, err := s.requestTools()
+	if err != nil {
+		return nil, err
 	}
 
 	msgParams, messages, err := buildMessageParams(s.defaultModel, s.params, s.messages, messages, tools, s.cfg, s.structuredOutputs, opts...)
@@ -377,12 +375,9 @@ func (s *VertexAnthropicSession) CountToken(ctx context.Context, input ...gollem
 	copy(messagesCopy, s.messages)
 
 	// Convert tools from gollem.Tool to anthropic.ToolUnionParam
-	var tools []anthropic.ToolUnionParam
-	if len(s.cfg.Tools()) > 0 {
-		tools = make([]anthropic.ToolUnionParam, 0, len(s.cfg.Tools()))
-		for _, tool := range s.cfg.Tools() {
-			tools = append(tools, convertTool(tool))
-		}
+	tools, err := s.requestTools()
+	if err != nil {
+		return 0, err
 	}
 
 	// Use the shared helper function with a wrapper for the Vertex client

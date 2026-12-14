@@ -94,3 +94,6 @@ func NewVertexClientWithAnthropicClient(client *anthropic.Client, options ...Ver
 func NewVertexClientWithOptions(options ...VertexOption) *VertexClient {
 	return newConfiguredVertexClient(options...)
 }
+
+// NewConfiguredVertexClient builds a VertexClient without GCP credentials.
+var NewConfiguredVertexClient = newConfiguredVertexClient

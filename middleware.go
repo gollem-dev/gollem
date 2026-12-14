@@ -46,7 +46,10 @@ type ContentResponse struct {
 	OtherBlockTypes []string
 	// Refusal is the details of a refusal or a block. See Response.Refusal.
 	Refusal *Refusal
-	Error   error // Error if any occurred
+	// CancelledFunctionCalls is the IDs of calls the provider asked to
+	// cancel. See Response.CancelledFunctionCalls.
+	CancelledFunctionCalls []string
+	Error                  error // Error if any occurred
 }
 
 // ToolMiddleware is a function that wraps a ToolHandler to add behavior.

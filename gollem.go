@@ -40,6 +40,10 @@ type Agent struct {
 	// This field should only be accessed through session management methods
 	// WARNING: Direct access is not thread-safe
 	currentSession Session
+
+	// asyncMode is the asynchronous tool mode chosen when currentSession was
+	// created: native or emulated, or disabled.
+	asyncMode AsyncToolMode
 }
 
 // Session returns the current session for the agent.
@@ -89,6 +93,9 @@ type gollemConfig struct {
 	// When set, the agent loads history on first Execute and saves after each LLM round-trip.
 	historyRepo      HistoryRepository
 	historySessionID string
+
+	// asyncTools configures asynchronous tool execution (WithAsyncTools).
+	asyncTools asyncToolConfig
 }
 
 func (c *gollemConfig) Clone() *gollemConfig {
@@ -118,6 +125,8 @@ func (c *gollemConfig) Clone() *gollemConfig {
 
 		historyRepo:      c.historyRepo,
 		historySessionID: c.historySessionID,
+
+		asyncTools: c.asyncTools.clone(),
 	}
 }
 
@@ -382,6 +391,30 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 		toolMap[tool.Spec().Name] = tool
 	}
 
+	// Decide how asynchronous tools run. The choice is made once, with the
+	// session, because native execution changes the tool declarations the
+	// session sends.
+	asyncMode := g.asyncMode
+	if cfg.asyncTools.enabled() {
+		if err := validateAsyncToolNames(cfg.asyncTools.names, toolMap); err != nil {
+			return nil, err
+		}
+		if g.currentSession == nil {
+			asyncMode, err = resolveAsyncToolMode(ctx, g.llm, cfg.asyncTools)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if asyncMode == AsyncToolModeEmulated {
+			for _, tool := range emulatedTaskToolSpecs() {
+				if _, ok := toolMap[tool.Spec().Name]; ok {
+					return nil, goerr.Wrap(ErrToolNameConflict, "tool name conflict with emulated asynchronous task tool", goerr.V("tool_name", tool.Spec().Name))
+				}
+				toolList = append(toolList, tool)
+			}
+		}
+	}
+
 	// If no current session exists, create a new one
 	if g.currentSession == nil {
 		// WithHistory and WithHistoryRepository cannot be used together
@@ -413,6 +446,7 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 		}
 
 		// Load history from repository if configured
+		restoredHistory := cfg.history
 		if cfg.historyRepo != nil {
 			repoHistory, err := cfg.historyRepo.Load(ctx, cfg.historySessionID)
 			if err != nil {
@@ -421,7 +455,11 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 			}
 			if repoHistory != nil {
 				sessionOptions = append(sessionOptions, WithSessionHistory(repoHistory))
+				restoredHistory = repoHistory
 			}
+		}
+		if asyncMode == AsyncToolModeNative {
+			sessionOptions = append(sessionOptions, WithSessionAsyncTools(cfg.asyncTools.names...))
 		}
 		if len(toolList) > 0 {
 			sessionOptions = append(sessionOptions, WithSessionTools(toolList...))
@@ -442,7 +480,50 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 		if ssn == nil {
 			return nil, goerr.New("LLMClient.NewSession returned nil session")
 		}
+
+		// A restored history can hold asynchronous calls whose process is
+		// gone. They are closed with a failed result instead of being run
+		// again, because whether a side effect happened is unknown.
+		if asyncMode != AsyncToolModeDisabled {
+			interrupted, err := interruptedAsyncResults(restoredHistory)
+			if err != nil {
+				return nil, err
+			}
+			if len(interrupted) > 0 {
+				if err := ssn.AppendHistory(&History{
+					Version:  HistoryVersion,
+					Messages: []Message{{Role: RoleTool, Contents: interrupted}},
+				}); err != nil {
+					return nil, goerr.Wrap(err, "failed to close interrupted asynchronous tool calls in the restored history")
+				}
+			}
+		}
+
 		g.currentSession = ssn
+		g.asyncMode = asyncMode
+	}
+
+	var async *asyncExecution
+	if asyncMode != AsyncToolModeDisabled && cfg.asyncTools.enabled() {
+		async, err = newAsyncExecution(ctx, asyncMode, g.currentSession, cfg, logger)
+		if err != nil {
+			return nil, err
+		}
+		if asyncMode == AsyncToolModeEmulated {
+			// The emulated task tools are bound to this execution's runtime.
+			for _, tool := range emulatedTaskTools(async.rt, async.maxWait) {
+				toolMap[tool.Spec().Name] = tool
+			}
+		}
+		defer func() {
+			if closeErr := async.close(ctx, g.currentSession, cfg); closeErr != nil {
+				if err == nil {
+					err = closeErr
+				} else {
+					logger.Warn("failed to record asynchronous tool results", "error", closeErr)
+				}
+			}
+		}()
 	}
 
 	strategy := g.strategy
@@ -542,82 +623,166 @@ func (g *Agent) Execute(ctx context.Context, input ...Input) (_ *ExecuteResponse
 			return nil, nil
 		}
 
-		switch cfg.responseMode {
-		case ResponseModeBlocking:
-			output, err := g.currentSession.Generate(ctx, strategyInputs)
-			if err != nil {
-				return nil, err
-			}
+		output, newInput, err := g.generateTurn(ctx, cfg, logger, strategyInputs, toolMap, async)
+		if err != nil {
+			return nil, err
+		}
 
-			newInput, err := handleResponse(ctx, logger, output, toolMap, cfg.toolMiddlewares, cfg.disableArgsValidation)
-			if err != nil {
-				return nil, err
-			}
-			if err := saveHistoryToRepo(ctx, g.currentSession, cfg); err != nil {
-				return nil, err
-			}
-			lastResponse = output
-			nextInput = newInput
-
-		case ResponseModeStreaming:
-			stream, err := g.currentSession.Stream(ctx, strategyInputs)
-			if err != nil {
-				return nil, err
-			}
-			nextInput = []Input{}
-
-			// Accumulate the complete response for lastResponse
-			var streamedResponse Response
-			for output := range stream {
-				logger.Debug("recv response", "output", output)
-				newInput, err := handleResponse(ctx, logger, output, toolMap, cfg.toolMiddlewares, cfg.disableArgsValidation)
+		// The model ended its turn while asynchronous calls are running or
+		// their results are waiting. Their results are delivered before the
+		// strategy sees the turn, so a final answer is never returned with a
+		// required result still missing. A response whose only calls are
+		// asynchronous and get no running result also ends the turn.
+		for async != nil && output != nil && (len(output.FunctionCalls) == 0 || len(newInput) == 0) {
+			if len(newInput) == 0 {
+				if !async.rt.outstanding() {
+					break
+				}
+				newInput, err = async.awaitLate(ctx)
 				if err != nil {
 					return nil, err
 				}
-				nextInput = append(nextInput, newInput...)
-
-				// Accumulate streaming response.
-				// Token usage is a per-call snapshot repeated across chunks (each
-				// chunk carries the running/full total, not a delta), so take the
-				// latest non-zero value rather than summing to avoid multiplying
-				// the usage by the number of chunks.
-				streamedResponse.Texts = append(streamedResponse.Texts, output.Texts...)
-				streamedResponse.Thoughts = append(streamedResponse.Thoughts, output.Thoughts...)
-				streamedResponse.FunctionCalls = append(streamedResponse.FunctionCalls, output.FunctionCalls...)
-				streamedResponse.OtherBlockTypes = append(streamedResponse.OtherBlockTypes, output.OtherBlockTypes...)
-				// The finish reason arrives on one chunk, possibly followed by
-				// chunks without it, so keep the value instead of the last chunk's.
-				if output.FinishReason != "" {
-					streamedResponse.FinishReason = output.FinishReason
-					streamedResponse.StopSequence = output.StopSequence
-				}
-				if output.Refusal != nil {
-					streamedResponse.Refusal = output.Refusal
-				}
-				if output.InputToken > 0 {
-					streamedResponse.InputToken = output.InputToken
-				}
-				if output.OutputToken > 0 {
-					streamedResponse.OutputToken = output.OutputToken
-				}
-				if output.CacheCreationInputToken > 0 {
-					streamedResponse.CacheCreationInputToken = output.CacheCreationInputToken
-				}
-				if output.CacheReadInputToken > 0 {
-					streamedResponse.CacheReadInputToken = output.CacheReadInputToken
-				}
-				if output.Error != nil {
-					streamedResponse.Error = output.Error
+				if len(newInput) == 0 {
+					continue
 				}
 			}
-			if err := saveHistoryToRepo(ctx, g.currentSession, cfg); err != nil {
+			output, newInput, err = g.generateTurn(ctx, cfg, logger, newInput, toolMap, async)
+			if err != nil {
 				return nil, err
 			}
-			lastResponse = &streamedResponse
 		}
+
+		// Every call of the response was asynchronous and needs nothing
+		// more (its result was delivered, or the provider cancelled it), so
+		// the model's turn has ended. The strategy sees the response as a
+		// final answer, as it sees any response without calls.
+		if async != nil && output != nil && len(output.FunctionCalls) > 0 && len(newInput) == 0 {
+			ended := *output
+			ended.FunctionCalls = nil
+			output = &ended
+		}
+
+		lastResponse = output
+		nextInput = newInput
 	}
 
 	return nil, goerr.Wrap(ErrLoopLimitExceeded, "session stopped", goerr.V("loop_limit", cfg.loopLimit))
+}
+
+// generateTurn sends inputs to the session, runs or starts the tool calls in
+// the response, and returns the response and the input for the next request.
+// The history is saved after the request. async is nil when no tool runs
+// asynchronously, which keeps the synchronous behavior unchanged.
+func (g *Agent) generateTurn(ctx context.Context, cfg *gollemConfig, logger *slog.Logger, inputs []Input, toolMap map[string]Tool, async *asyncExecution) (*Response, []Input, error) {
+	switch cfg.responseMode {
+	case ResponseModeBlocking:
+		output, err := g.currentSession.Generate(ctx, inputs)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		var newInput []Input
+		if async != nil {
+			// The request carried the queued results, so they are delivered.
+			async.rt.confirm()
+			first, waits, err := async.handleCalls(ctx, logger, output, output.FunctionCalls, toolMap, cfg.toolMiddlewares, cfg.disableArgsValidation)
+			if err != nil {
+				return nil, nil, err
+			}
+			newInput = async.finishTurn(ctx, output, first, waits)
+		} else {
+			newInput, err = handleResponse(ctx, logger, output, toolMap, cfg.toolMiddlewares, cfg.disableArgsValidation)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		if err := saveHistoryToRepo(ctx, g.currentSession, cfg); err != nil {
+			return nil, nil, err
+		}
+		return output, newInput, nil
+
+	case ResponseModeStreaming:
+		stream, err := g.currentSession.Stream(ctx, inputs)
+		if err != nil {
+			return nil, nil, err
+		}
+		if async != nil {
+			async.rt.confirm()
+		}
+		nextInput := []Input{}
+		var waits []*FunctionCall
+
+		// Accumulate the complete response for lastResponse
+		var streamedResponse Response
+		for output := range stream {
+			logger.Debug("recv response", "output", output)
+			if async != nil {
+				// Asynchronous calls start as soon as their chunk arrives, while
+				// the rest of the response is still being read.
+				first, w, err := async.handleCalls(ctx, logger, output, output.FunctionCalls, toolMap, cfg.toolMiddlewares, cfg.disableArgsValidation)
+				if err != nil {
+					return nil, nil, err
+				}
+				nextInput = append(nextInput, first...)
+				waits = append(waits, w...)
+			} else {
+				newInput, err := handleResponse(ctx, logger, output, toolMap, cfg.toolMiddlewares, cfg.disableArgsValidation)
+				if err != nil {
+					return nil, nil, err
+				}
+				nextInput = append(nextInput, newInput...)
+			}
+
+			// Accumulate streaming response.
+			// Token usage is a per-call snapshot repeated across chunks (each
+			// chunk carries the running/full total, not a delta), so take the
+			// latest non-zero value rather than summing to avoid multiplying
+			// the usage by the number of chunks.
+			streamedResponse.Texts = append(streamedResponse.Texts, output.Texts...)
+			streamedResponse.Thoughts = append(streamedResponse.Thoughts, output.Thoughts...)
+			streamedResponse.FunctionCalls = append(streamedResponse.FunctionCalls, output.FunctionCalls...)
+			streamedResponse.OtherBlockTypes = append(streamedResponse.OtherBlockTypes, output.OtherBlockTypes...)
+			streamedResponse.CancelledFunctionCalls = append(streamedResponse.CancelledFunctionCalls, output.CancelledFunctionCalls...)
+			// The finish reason arrives on one chunk, possibly followed by
+			// chunks without it, so keep the value instead of the last chunk's.
+			if output.FinishReason != "" {
+				streamedResponse.FinishReason = output.FinishReason
+				streamedResponse.StopSequence = output.StopSequence
+			}
+			if output.Refusal != nil {
+				streamedResponse.Refusal = output.Refusal
+			}
+			if output.InputToken > 0 {
+				streamedResponse.InputToken = output.InputToken
+			}
+			if output.OutputToken > 0 {
+				streamedResponse.OutputToken = output.OutputToken
+			}
+			if output.CacheCreationInputToken > 0 {
+				streamedResponse.CacheCreationInputToken = output.CacheCreationInputToken
+			}
+			if output.CacheReadInputToken > 0 {
+				streamedResponse.CacheReadInputToken = output.CacheReadInputToken
+			}
+			if output.Error != nil {
+				streamedResponse.Error = output.Error
+			}
+		}
+		if async != nil {
+			// A failed stream leaves it unknown which results the provider
+			// recorded, so the turn cannot continue safely.
+			if streamedResponse.Error != nil {
+				return nil, nil, goerr.Wrap(streamedResponse.Error, "stream failed while asynchronous tools are enabled")
+			}
+			nextInput = async.finishTurn(ctx, &streamedResponse, nextInput, waits)
+		}
+		if err := saveHistoryToRepo(ctx, g.currentSession, cfg); err != nil {
+			return nil, nil, err
+		}
+		return &streamedResponse, nextInput, nil
+	}
+
+	return nil, nil, goerr.Wrap(ErrInvalidParameter, "unknown response mode", goerr.V("response_mode", cfg.responseMode))
 }
 
 // saveHistoryToRepo saves the current session history to the configured HistoryRepository.

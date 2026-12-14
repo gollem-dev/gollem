@@ -159,6 +159,10 @@ client, err := gemini.New(ctx, projectID, location,
 
 Thought signatures and thinking in a history are sent back only to a client with the same model and the same scope. The scope is empty by default. Set different scopes when clients of the same model must not exchange that data. See [Provider-bound data](history.md#provider-bound-data).
 
+### Live API and Asynchronous Function Calling
+
+`gemini.WithLiveAPI()` makes sessions use the Live API (one WebSocket connection per session) instead of GenerateContent. Asynchronous function calling exists only there: `gemini.WithNativeAsyncTools(true)` declares the tools named by `gollem.WithAsyncTools` as `NON_BLOCKING`, and `gemini.WithFunctionResponseScheduling` chooses `INTERRUPT`, `WHEN_IDLE` (default) or `SILENT` for their results. `gemini.WithLiveResponseModality` chooses the response modality (default `AUDIO` with output transcription). The connection closes when the context given to `NewSession` ends or `(*gemini.LiveSession).Close` is called. Without `WithLiveAPI`, sessions never send Live API fields, and asynchronous tools are emulated. See [Asynchronous Tool Calls](async-tools.md#gemini).
+
 ### Environment Variables
 
 - `GEMINI_PROJECT_ID` - Google Cloud project ID
@@ -320,6 +324,10 @@ Errors:
 - `gollem.ErrNoWebSearch` when Claude answered without searching.
 
 `WebSearch` does not retry; the caller decides whether to.
+
+### Asynchronous Tool Calls
+
+With `gollem.WithAsyncTools`, the client reads `capabilities.async_tools.supported` for the configured model from the Models API and uses Claude's native async tools when it is true. `claude.WithNativeAsyncTools(bool)` sets the answer instead, for an endpoint without a Models API. The Vertex AI client uses native async tools only with `claude.WithVertexNativeAsyncTools(true)`. See [Asynchronous Tool Calls](async-tools.md#claude).
 
 ### Environment Variables
 
@@ -563,6 +571,10 @@ client, err := openai.New(ctx, apiKey,
 ```
 
 With Chat Completions, the `reasoning_content` that an OpenAI-compatible server returns is kept in the session history and sent back on later requests, because some servers reject a request with tools that does not send it back. Reasoning content in a history is sent back only to a client with the same model and the same scope. The scope is empty by default. Set different scopes when clients of the same model must not exchange reasoning, for example clients of different endpoints. See [Provider-bound data](history.md#provider-bound-data).
+
+### Asynchronous Tool Calls
+
+Async tool calling exists only on the Responses API and only for some models, and no API reports it, so it is an explicit opt-in: `openai.WithResponsesAPI()` and `openai.WithNativeAsyncTools(true)`. A Chat Completions client never sends Responses API fields; with `gollem.WithAsyncTools` its asynchronous tools are emulated. See [Asynchronous Tool Calls](async-tools.md#openai).
 
 ### Environment Variables
 

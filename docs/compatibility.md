@@ -39,6 +39,8 @@ When every implementation must support a new capability, gollem does not use the
 
 Existing optional interfaces, such as `gollem.ModelNamer`, remain supported. Implementing them is not required, and gollem works without them.
 
+`gollem.AsyncToolClient` and `gollem.AsyncToolSession` are optional interfaces of this kind: a client without them gets asynchronous tool calls through gollem's emulation, so no implementation misses the capability. See [Asynchronous Tool Calls](async-tools.md#implementing-a-provider).
+
 ## Serialized History Format
 
 The JSON format of a serialized `gollem.History` is not covered by this policy. The format may change in any release, including a minor release, and each change increments `gollem.HistoryVersion`.

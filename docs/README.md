@@ -19,6 +19,7 @@ gollem is a Go framework for building applications with Large Language Models (L
 - [Strategy Pattern](strategy.md) - Customize agent execution (ReAct, Plan & Execute)
 - [Tracing](tracing.md) - Agent execution tracing and observability (in-memory, OpenTelemetry)
 - [Prompt Caching](prompt-cache.md) - Observe cache usage and enable Claude prompt caching
+- [Asynchronous Tool Calls](async-tools.md) - Run slow tools in the background on Claude, OpenAI and Gemini
 
 ### Reference
 - [Debugging](debugging.md) - LLM request/response logging and troubleshooting

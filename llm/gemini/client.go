@@ -55,6 +55,17 @@ type Client struct {
 	// issuerScope distinguishes this client's provider-bound data from data
 	// issued by another client of the same model. See WithIssuerScope.
 	issuerScope string
+
+	// liveAPI makes sessions use the Live API. See WithLiveAPI.
+	liveAPI bool
+	// liveModality is the response modality of live sessions.
+	liveModality genai.Modality
+	// liveScheduling is the scheduling of asynchronous call results.
+	liveScheduling genai.FunctionResponseScheduling
+	// nativeAsyncTools enables NON_BLOCKING functions on live sessions.
+	nativeAsyncTools bool
+	// liveConnector replaces the Live API connection in tests.
+	liveConnector liveConnector
 }
 
 // Option is a configuration option for the Gemini client.
@@ -309,6 +320,9 @@ func (c *Client) Model() string { return c.defaultModel }
 // It converts the provided tools to Gemini's tool format and initializes a new chat session.
 func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error) {
 	cfg := gollem.NewSessionConfig(options...)
+	if c.liveAPI {
+		return c.newLiveSession(ctx, cfg)
+	}
 
 	// Prepare generation config
 	config := &genai.GenerateContentConfig{}

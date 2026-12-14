@@ -687,3 +687,61 @@ func TestCompactionWithRealLLM(t *testing.T) {
 func containsIgnoreCase(s, substr string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
 }
+
+func TestKeepUnresolvedCalls(t *testing.T) {
+	text := func(role gollem.MessageRole, s string) gollem.Message {
+		c, err := gollem.NewTextContent(s)
+		gt.NoError(t, err).Required()
+		return gollem.Message{Role: role, Contents: []gollem.MessageContent{c}}
+	}
+	callMsg := func(id string) gollem.Message {
+		c, err := gollem.NewToolCallContent(id, "lookup", map[string]any{})
+		gt.NoError(t, err).Required()
+		return gollem.Message{Role: gollem.RoleAssistant, Contents: []gollem.MessageContent{c}}
+	}
+	resultMsg := func(id string, running bool) gollem.Message {
+		var c gollem.MessageContent
+		var err error
+		if running {
+			c, err = gollem.NewRunningToolResponseContent(id, "lookup", map[string]any{"status": "running"})
+		} else {
+			c, err = gollem.NewToolResponseContent(id, "lookup", map[string]any{"v": 1}, false)
+		}
+		gt.NoError(t, err).Required()
+		return gollem.Message{Role: gollem.RoleTool, Contents: []gollem.MessageContent{c}}
+	}
+
+	type testCase struct {
+		messages []gollem.Message
+		split    int
+		expected int
+	}
+	runTest := func(tc testCase) func(t *testing.T) {
+		return func(t *testing.T) {
+			got, err := compacter.KeepUnresolvedCalls(tc.messages, tc.split)
+			gt.NoError(t, err)
+			gt.Equal(t, got, tc.expected)
+		}
+	}
+
+	t.Run("resolved call is compacted", runTest(testCase{
+		messages: []gollem.Message{text(gollem.RoleUser, "a"), callMsg("c1"), resultMsg("c1", false), text(gollem.RoleUser, "b")},
+		split:    3,
+		expected: 3,
+	}))
+	t.Run("running call is kept", runTest(testCase{
+		messages: []gollem.Message{text(gollem.RoleUser, "a"), callMsg("c1"), resultMsg("c1", true), text(gollem.RoleUser, "b")},
+		split:    3,
+		expected: 1,
+	}))
+	t.Run("call without any result is kept", runTest(testCase{
+		messages: []gollem.Message{text(gollem.RoleUser, "a"), callMsg("c1"), text(gollem.RoleAssistant, "working"), text(gollem.RoleUser, "b")},
+		split:    3,
+		expected: 1,
+	}))
+	t.Run("call whose result is after the split is kept", runTest(testCase{
+		messages: []gollem.Message{text(gollem.RoleUser, "a"), callMsg("c1"), resultMsg("c1", true), text(gollem.RoleUser, "b"), resultMsg("c1", false)},
+		split:    4,
+		expected: 1,
+	}))
+}

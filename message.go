@@ -163,6 +163,10 @@ type ToolResponseContent struct {
 	Name       string                 `json:"name,omitempty"`     // Tool/function name (required for Gemini)
 	Response   map[string]interface{} `json:"response"`           // Response content
 	IsError    bool                   `json:"is_error,omitempty"` // Whether this is an error response (Claude)
+	// Running reports that this is the first result of a native asynchronous
+	// tool call that was still running; the final result is a later tool
+	// response with the same ToolCallID. See FunctionResponse.Running.
+	Running bool `json:"running,omitempty"`
 }
 
 // makeContent marshals v into JSON and wraps it in a MessageContent with the given type.
@@ -231,6 +235,18 @@ func NewToolResponseContent(toolCallID, name string, response map[string]interfa
 		Name:       name,
 		Response:   response,
 		IsError:    isError,
+	})
+}
+
+// NewRunningToolResponseContent creates the tool response content of the first
+// result of a native asynchronous tool call that is still running. See
+// ToolResponseContent.Running.
+func NewRunningToolResponseContent(toolCallID, name string, response map[string]interface{}) (MessageContent, error) {
+	return makeContent(MessageContentTypeToolResponse, ToolResponseContent{
+		ToolCallID: toolCallID,
+		Name:       name,
+		Response:   response,
+		Running:    true,
 	})
 }
 

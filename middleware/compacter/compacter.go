@@ -240,7 +240,12 @@ func compactHistory(
 	)
 
 	// Extract messages to compact
-	messagesToCompact, remainingMessages := extractMessagesToCompact(history.Messages, compactChars)
+	messagesToCompact, _ := extractMessagesToCompact(history.Messages, compactChars)
+	split, err := keepUnresolvedCalls(history.Messages, len(messagesToCompact))
+	if err != nil {
+		return nil, err
+	}
+	messagesToCompact, remainingMessages := history.Messages[:split], history.Messages[split:]
 
 	if len(messagesToCompact) == 0 {
 		cfg.logger.Warn("no messages to compact")
@@ -342,6 +347,52 @@ func countMessageChars(messages []gollem.Message) int {
 		}
 	}
 	return totalChars
+}
+
+// keepUnresolvedCalls moves split back so that no tool call before it lacks
+// its final result before it. A call still running (an asynchronous call with
+// a running result or no result yet) gets its final result later on its
+// original ID; if the call were summarized away, that result would refer to a
+// call the provider can no longer see.
+func keepUnresolvedCalls(messages []gollem.Message, split int) (int, error) {
+	callAt := map[string]int{}
+	resolvedAt := map[string]int{}
+	for i := range messages {
+		for j := range messages[i].Contents {
+			c := &messages[i].Contents[j]
+			switch c.Type {
+			case gollem.MessageContentTypeToolCall:
+				call, err := c.GetToolCallContent()
+				if err != nil {
+					return 0, goerr.Wrap(err, "failed to decode tool call in history")
+				}
+				callAt[call.ID] = i
+			case gollem.MessageContentTypeToolResponse:
+				resp, err := c.GetToolResponseContent()
+				if err != nil {
+					return 0, goerr.Wrap(err, "failed to decode tool response in history")
+				}
+				if !resp.Running {
+					resolvedAt[resp.ToolCallID] = i
+				}
+			}
+		}
+	}
+
+	for changed := true; changed; {
+		changed = false
+		for id, at := range callAt {
+			if at >= split {
+				continue
+			}
+			if r, ok := resolvedAt[id]; ok && r < split {
+				continue
+			}
+			split = at
+			changed = true
+		}
+	}
+	return split, nil
 }
 
 // extractMessagesToCompact extracts messages from the beginning until targetChars is reached

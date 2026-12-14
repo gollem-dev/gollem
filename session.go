@@ -31,6 +31,9 @@ type SessionConfig struct {
 	responseSchema *Parameter
 	promptCache    bool
 
+	// asyncTools names the tools that run asynchronously (WithSessionAsyncTools).
+	asyncTools []string
+
 	// Middleware fields (ToolMiddleware excluded - managed at Agent layer)
 	contentBlockMiddlewares  []ContentBlockMiddleware
 	contentStreamMiddlewares []ContentStreamMiddleware
@@ -74,6 +77,24 @@ func (c *SessionConfig) ResponseSchema() *Parameter {
 // PromptCache reports whether provider prompt caching is enabled for the session.
 func (c *SessionConfig) PromptCache() bool {
 	return c.promptCache
+}
+
+// AsyncTools returns the names of the tools that run asynchronously with the
+// provider's native protocol. It is empty unless the agent selected native
+// asynchronous execution. See WithSessionAsyncTools.
+func (c *SessionConfig) AsyncTools() []string {
+	return c.asyncTools
+}
+
+// IsAsyncTool reports whether the named tool runs asynchronously with the
+// provider's native protocol.
+func (c *SessionConfig) IsAsyncTool(name string) bool {
+	for _, n := range c.asyncTools {
+		if n == name {
+			return true
+		}
+	}
+	return false
 }
 
 // NewSessionConfig creates a new session configuration. This is required for only LLM client implementations.
@@ -179,6 +200,18 @@ func WithSessionResponseSchema(schema *Parameter) SessionOption {
 func WithSessionPromptCache(enabled bool) SessionOption {
 	return func(cfg *SessionConfig) {
 		cfg.promptCache = enabled
+	}
+}
+
+// WithSessionAsyncTools names the tools that run asynchronously with the
+// provider's native protocol. The agent sets it only for an LLMClient that
+// reports native support (AsyncToolClient); a client without native support
+// ignores it. A session that acts on it declares the named tools as
+// asynchronous, declares the provider's wait tool if the protocol has one, and
+// implements AsyncToolSession.
+func WithSessionAsyncTools(names ...string) SessionOption {
+	return func(cfg *SessionConfig) {
+		cfg.asyncTools = append(cfg.asyncTools, names...)
 	}
 }
 

@@ -59,6 +59,12 @@ History includes version information to ensure compatibility. The current versio
 | 3 | Removed legacy function call fields and provider-specific dialects. Messages use a single canonical representation (`Message` with `MessageContent` typed data) |
 | 4 | Replaced `MessageContent.Meta` with `MessageContent.Provider`, which records the issuer of provider-bound data such as thinking signatures. A Gemini part that carries only a thought signature is stored as a thinking content with empty text instead of an empty text content |
 
+### Asynchronous tool calls
+
+`ToolResponseContent.Running` (`"running"` in JSON, omitted when false) marks the first result of an asynchronous call that is still running (Claude). Its final result comes later with the same tool call ID. The field was added without changing `HistoryVersion`: a v4 history written before it reads unchanged, but an older gollem that reads a history with a running result treats that result as final.
+
+When a session is created from a restored history with asynchronous tools enabled, every call that cannot receive its result anymore gets a failed result that says its outcome is unknown, and nothing is run again. See [Asynchronous Tool Calls](async-tools.md#history-and-restore).
+
 ### Compatibility
 
 - **Migration from an earlier version is not supported.** History serialized with v1, v2 or v3 cannot be deserialized into v4. A v3 history has no record of which model and scope issued its signatures, so it cannot be converted correctly.
