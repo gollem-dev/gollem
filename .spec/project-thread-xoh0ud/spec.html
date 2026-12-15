@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gollem Gemini 推論メタデータログ対応 spec</title>
+<meta name="claude:search" content="gollem の Gemini クライアントで Vertex AI の推論リクエストのメタデータログにラベルを載せるための設計書。要求事項、基本設計、設計判断、テスト計画、公開 API、実装計画の6章で構成する。">
+<style>
+  :root{color-scheme:light dark;--bg:light-dark(#ffffff,#16181b);--ink:light-dark(#1b1d21,#e6e7ea);--box:light-dark(#f2f4f7,#24272c);--line:light-dark(#9aa1ab,#6b727d);--acc:light-dark(#1a73e8,#8ab4f8);--new:light-dark(#2e9e66,#5cc893)}
+  :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+  *{box-sizing:border-box;min-width:0}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+  pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+  .spec { max-width: 56rem; margin: 0 auto; padding: 1rem; line-height: 1.7; }
+  .spec h1 { border-bottom: 2px solid currentColor; padding-bottom: .3rem; font-size: 1.7rem; line-height: 1.3; }
+  .spec h2 { margin-top: 2.2rem; border-bottom: 1px solid #8884; padding-bottom: .2rem; }
+  .spec .note { border-left: 4px solid #8888; padding: .4rem .9rem; background: #8881; border-radius: 4px; }
+  .spec .decide { border-left: 4px solid #d98a2b; padding: .5rem .9rem; background: #d98a2b26; border-radius: 4px; margin: 1rem 0; }
+  .spec .decide::before { content: "要判断"; display: block; font-weight: 700; font-size: .85em; letter-spacing: .08em; color: #c2761a; margin-bottom: .25rem; }
+  .spec ul.tasks { list-style: none; padding-left: 1.2rem; }
+  .spec li.task { position: relative; }
+  .spec li.task::before { position: absolute; left: -1.2rem; }
+  .spec li.task.todo::before { content: "☐"; }
+  .spec li.task.done::before { content: "☑"; }
+  .spec li.task.done { opacity: .65; }
+  .spec figure { margin: 1rem 0; }
+  .spec figcaption { font-size: .9em; opacity: .8; margin-top: .5rem; }
+  .spec .scroll { overflow-x: auto; }
+  .spec table { border-collapse: collapse; width: 100%; }
+  .spec th, .spec td { border-bottom: 1px solid #8884; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  .spec code { background: #8882; padding: .1rem .3rem; border-radius: 3px; }
+  .spec pre { background: #8881; padding: .7rem .9rem; border-radius: 4px; font-size: .9em; }
+  .spec pre code { background: none; padding: 0; }
+  .spec .chip { display: inline-block; font-size: .85em; padding: .05rem .5rem; margin: .1rem .3rem .1rem 0; border-radius: 4px; white-space: nowrap; }
+  .spec .chip.ok { background: #2e9e6626; }
+  .spec .chip.edge { background: #d98a2b33; }
+  .spec .chip.err { background: #d0444433; }
+  .spec summary { cursor: pointer; font-weight: 600; }
+  svg { width: 100%; height: auto; font-family: inherit; }
+  svg .bx { fill: var(--box); stroke: var(--line); stroke-width: 1.2; }
+  svg .bn { fill: var(--box); stroke: var(--new); stroke-width: 2; }
+  svg .ar { stroke: var(--line); stroke-width: 1.4; fill: none; marker-end: url(#ah); }
+  svg .ac { stroke: var(--acc); stroke-width: 1.8; fill: none; marker-end: url(#ah2); }
+  svg text { fill: var(--ink); font-size: 13px; }
+  svg .t { font-weight: 700; font-size: 14px; }
+  svg .s { font-size: 12px; opacity: .85; }
+  svg .m { font-family: ui-monospace, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a919c"/></marker>
+    <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a73e8"/></marker>
+  </defs>
+</svg>
+<article class="spec">
+  <h1>Gemini 推論リクエストのメタデータログ対応 Specification</h1>
+
+  <h2>1. 要求事項 (Requirements)</h2>
+  <h3>概要</h3>
+  <p>Vertex AI の「推論リクエストのメタデータログ」（<a href="https://docs.cloud.google.com/gemini/platform/models/capabilities/inference-metadata-logging?hl=ja">公式ドキュメント</a>）は、<code>generateContent</code> / <code>streamGenerateContent</code> の推論リクエスト1件ごとに、モデル・リージョン・トークン数・レイテンシ・エラーコードと、リクエストに付けたラベルを Cloud Logging（ログ名 <code>aiplatform.googleapis.com%2Finference_request</code>）へ1エントリとして書き込む機能である。ログの有効化はプロジェクト（またはモデル×リージョン）単位の設定 <code>setPublisherModelConfig</code> で行い、リクエスト側の変更は要らない。</p>
+  <p>gollem 側で必要なのは、ログの集計キーになる<strong>ラベルをリクエストに付ける手段</strong>である。<a href="https://docs.cloud.google.com/gemini/platform/models/capabilities/add-labels-to-api-calls">カスタム メタデータ ラベル</a>のドキュメントでは、ラベルの付け方が2つある。</p>
+  <ul>
+    <li><strong>リクエストボディのラベル</strong>: リクエストボディの <code>labels</code> フィールド。Cloud Billing とメタデータログの両方に届く（ログでは <code>labels</code> フィールドに出る）。</li>
+    <li><strong>ヘッダーラベル</strong>: リクエストヘッダ <code>x-goog-agent-platform-observability-label-KEY: VALUE</code>。メタデータログに届く。</li>
+  </ul>
+  <p>現在の <code>llm/gemini</code> はどちらも付けられない。<code>genai.GenerateContentConfig.Labels</code> も <code>HTTPOptions.Headers</code> も設定していないためである。この変更で両方を付けられるようにする。</p>
+
+  <h3>機能要件</h3>
+  <ul>
+    <li><strong>R1</strong> クライアント生成時に指定したリクエストボディのラベルが、そのクライアントから作ったすべてのセッションの <code>Generate</code> / <code>Stream</code> のリクエストボディ <code>labels</code> に入る。</li>
+    <li><strong>R2</strong> クライアント生成時に指定したヘッダーラベルが、同じく <code>Generate</code> / <code>Stream</code> のリクエストに <code>x-goog-agent-platform-observability-label-KEY</code> ヘッダとして付く。</li>
+    <li><strong>R3</strong> 1回の <code>Generate</code> / <code>Stream</code> の呼び出しごとに、<code>context.Context</code> を通してラベルを追加・上書きできる。<code>gollem.Agent</code> のように gollem 内部でセッションを呼ぶ場合でも、呼び出し元の context が届けば反映される（テナント・ユーザー・ジョブ単位の集計のため）。</li>
+    <li><strong>R4</strong> 同じキーがクライアントと context の両方にある場合は context の値を使う。</li>
+    <li><strong>R5</strong> ヘッダ名として不正なヘッダーラベルのキー（空文字列、HTTP のトークン文字以外を含む）と、CR・LF・NUL を含む値は、リクエストを送る前にエラーにする。</li>
+  </ul>
+  <h3>非機能要件</h3>
+  <ul>
+    <li><strong>R6</strong> ラベルを指定しない場合のリクエストは、変更前と1バイトも変わらない（<code>labels</code> フィールドもヘッダも付けない）。</li>
+    <li><strong>R7</strong> 呼び出し元が渡した map を後から変更しても、クライアントや context に設定済みのラベルは変わらない（防御的コピー）。並行する <code>Generate</code> 間で map を共有しない。</li>
+  </ul>
+  <h3>制約事項</h3>
+  <ul>
+    <li>ログの有効化（<code>setPublisherModelConfig</code>、IAM 権限、ログバケットのアップグレード）はプロジェクト管理者の作業であり、gollem では扱わない。ドキュメントで案内だけする。</li>
+    <li><code>countTokens</code> はメタデータログの対象外なので、<code>CountToken</code> にはラベルを付けない。<code>embedContent</code> も対象外なので <code>GenerateEmbedding</code> にも付けない。</li>
+    <li>リクエストボディのラベルのキー・値の形式（文字種、長さ、件数）は gollem では検証しない。Vertex AI が検証し、違反時は API のエラーとして返る。gollem で規則を複製すると、Google 側の規則変更に追従できなくなるためである。</li>
+    <li>リクエストボディの <code>labels</code> は Vertex AI バックエンドでのみ使える（genai SDK は Gemini API バックエンドでは拒否する）。gollem の <code>gemini.New</code> は常に <code>genai.BackendVertexAI</code> を使うので問題にならない。</li>
+  </ul>
+
+  <h2>2. 基本設計 (High-Level Design)</h2>
+
+  <h3>設計全体の考え方</h3>
+  <p>ラベルは「誰の・何の推論か」を表す集計キーであり、リクエストの中身（プロンプト、生成設定）とは独立している。そこで、ラベルを<strong>2種類（リクエストボディのラベル／ヘッダーラベル）× 2つの設定元（クライアント／context）</strong>の4つの map として持ち、<code>Generate</code> / <code>Stream</code> の1回の呼び出しで送る genai のリクエスト設定（<code>effectiveConfig</code>）を組み立てるときに、設定元2つを1つに合成して書き込む。</p>
+  <p>変更前は、<code>Session.buildEffectiveConfig</code> が <code>GenerateOption</code>（<code>WithMaxTokens</code> など）だけを反映して <code>genai.GenerateContentConfig</code> の写しを作っていた。変更後はこれに context を渡し、ラベルの合成結果を <code>Labels</code> と <code>HTTPOptions.Headers</code> に入れる。セッションが保持する設定（<code>Session.config</code>）自体は書き換えない。</p>
+  <figure>
+    <svg viewBox="0 0 760 300" role="img" aria-label="ラベルの設定元と、1回の呼び出しのリクエストへの流れ">
+      <rect class="bn" x="10" y="20" width="220" height="110" rx="6"/>
+      <text class="t" x="22" y="44">Client（設定元1）</text>
+      <text class="m" x="22" y="70">WithLabels</text>
+      <text class="m" x="22" y="90">WithHeaderLabels</text>
+      <text class="s" x="22" y="115">New のとき1回だけ設定</text>
+
+      <rect class="bn" x="10" y="160" width="220" height="110" rx="6"/>
+      <text class="t" x="22" y="184">context（設定元2）</text>
+      <text class="m" x="22" y="210">ContextWithLabels</text>
+      <text class="m" x="22" y="230">ContextWithHeaderLabels</text>
+      <text class="s" x="22" y="255">呼び出しごとに変えられる</text>
+
+      <rect class="bx" x="290" y="90" width="200" height="110" rx="6"/>
+      <text class="t" x="302" y="114">buildEffectiveConfig</text>
+      <text class="s" x="302" y="138">Generate / Stream の</text>
+      <text class="s" x="302" y="156">1回ごとに実行</text>
+      <text class="s" x="302" y="178">キー単位で合成（context 優先）</text>
+
+      <rect class="bx" x="550" y="40" width="200" height="90" rx="6"/>
+      <text class="t" x="562" y="64">リクエストボディ</text>
+      <text class="m" x="562" y="88">"labels": {...}</text>
+      <text class="s" x="562" y="110">Billing とログに届く</text>
+
+      <rect class="bx" x="550" y="160" width="200" height="90" rx="6"/>
+      <text class="t" x="562" y="184">リクエストヘッダ</text>
+      <text class="m" x="562" y="208">x-goog-agent-platform-</text>
+      <text class="m" x="562" y="224">observability-label-KEY</text>
+
+      <path class="ar" d="M230,75 C260,75 260,130 288,130"/>
+      <path class="ar" d="M230,215 C260,215 260,165 288,165"/>
+      <path class="ac" d="M490,125 C520,125 520,85 548,85"/>
+      <path class="ac" d="M490,165 C520,165 520,205 548,205"/>
+    </svg>
+    <figcaption>緑枠は今回追加する設定の入口、灰色の箱は処理または送信データ。灰色の矢印は「設定値を読む」、青の矢印は「1回のリクエストに書き込む」を表す。CountToken と GenerateEmbedding はこの経路を通らない。</figcaption>
+  </figure>
+
+  <h3>ラベルのデータ構造と合成の規則</h3>
+  <p>4つの map はいずれも <code>map[string]string</code> で、キーがラベル名、値がラベル値である。リクエストボディのラベルとヘッダーラベルは別の名前空間であり、互いに合成しない（同じキー <code>team</code> を両方に置いた場合、ボディの <code>labels.team</code> とヘッダ <code>…-label-team</code> の両方が送られる）。</p>
+  <ul>
+    <li><strong>クライアントの map</strong>: <code>gemini.New</code> のオプションで1回だけ設定し、<code>Client</code> が保持する。同じオプションを複数回渡した場合は、後のオプションのキーが前のオプションのキーを上書きしつつ合成する。<code>NewSession</code> でセッションへ引き継ぐ。</li>
+    <li><strong>context の map</strong>: <code>ContextWithLabels(ctx, m)</code> は、ctx に既にある map の写しに m を上書き合成した新しい map を持つ子 context を返す。親 context は変わらない。</li>
+    <li><strong>合成</strong>: 1回の呼び出しで、クライアントの map の写しに context の map を上書き合成する。合成結果が空ならフィールドもヘッダも付けない（R6）。</li>
+  </ul>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th>設定元</th><th>キー <code>team</code></th><th>キー <code>tenant</code></th><th>キー <code>env</code></th></tr>
+      <tr><td>Client（WithLabels）</td><td>search</td><td>―</td><td>prod</td></tr>
+      <tr><td>context（ContextWithLabels）</td><td>―</td><td>t-42</td><td>staging</td></tr>
+      <tr><td><strong>送信される labels</strong></td><td><strong>search</strong></td><td><strong>t-42</strong></td><td><strong>staging</strong>（context 優先）</td></tr>
+    </table></div>
+    <figcaption>リクエストボディのラベルの合成例。列はラベルのキー、行は設定元と合成結果。ヘッダーラベルも同じ規則で、ボディのラベルとは別に合成する。</figcaption>
+  </figure>
+
+  <h3>ヘッダーラベルの検証</h3>
+  <p>ヘッダーラベルのキーはヘッダ名 <code>x-goog-agent-platform-observability-label-</code> の後ろにそのまま連結する。ヘッダ名として不正な文字があると、net/http の送信時エラーや別ヘッダの注入につながるため、送信前に検証する（R5）。検証の場所は設定元で分ける。</p>
+  <ul>
+    <li>クライアントの map は <code>gemini.New</code> で検証し、不正なら <code>New</code> がエラーを返す。</li>
+    <li>context の map は <code>Generate</code> / <code>Stream</code> の <code>buildEffectiveConfig</code> で検証し、不正ならリクエストを送らずにエラーを返す（<code>Stream</code> は既存の設定エラーと同じ経路で返す）。<code>ContextWith…</code> 関数はエラーを返さない形にし、context の慣習に合わせる。</li>
+  </ul>
+  <p>キーは RFC 9110 の token 文字（英数字と <code>!#$%&amp;'*+-.^_`|~</code>）のみ、空文字列は不可。値は CR・LF・NUL を含まないこと。HTTP のヘッダ名は大文字小文字を区別しないため、キーは小文字で指定するよう docs で案内する（Go の <code>http.Header</code> は名前を正規化し、HTTP/2 では小文字で送られる）。</p>
+  <figure>
+    <svg viewBox="0 0 760 170" role="img" aria-label="ヘッダーラベルの検証の分岐">
+      <rect class="bx" x="10" y="55" width="170" height="60" rx="6"/>
+      <text class="t" x="22" y="80">ヘッダーラベル</text>
+      <text class="s" x="22" y="100">キーと値の1組</text>
+      <rect class="bx" x="230" y="55" width="200" height="60" rx="6"/>
+      <text class="t" x="242" y="80">キーが token 文字のみ</text>
+      <text class="t" x="242" y="100">かつ値に CR/LF/NUL なし</text>
+      <rect class="bx" x="490" y="10" width="260" height="60" rx="6"/>
+      <text class="t" x="502" y="35">はい → ヘッダに追加</text>
+      <text class="m" x="502" y="56">x-goog-…-label-app: bot</text>
+      <rect class="bx" x="490" y="100" width="260" height="60" rx="6"/>
+      <text class="t" x="502" y="125">いいえ → エラー</text>
+      <text class="s" x="502" y="146">Client: New が返す / context: Generate が返す</text>
+      <path class="ar" d="M180,85 L228,85"/>
+      <path class="ar" d="M430,75 C460,75 460,40 488,40"/>
+      <path class="ar" d="M430,95 C460,95 460,130 488,130"/>
+    </svg>
+    <figcaption>箱は判定またはその結果、矢印は処理の進む方向。リクエストボディのラベルはこの検証を通らず、そのまま送る。</figcaption>
+  </figure>
+
+  <h3>具体例: テナントごとに集計するエージェント</h3>
+  <p>アプリケーション <code>bot</code> がチーム <code>search</code> の予算で動き、テナントごとのトークン使用量を見たい場合を追う。</p>
+<pre><code>client, _ := gemini.New(ctx, "my-project", "global",
+    gemini.WithLabels(map[string]string{"team": "search"}),
+    gemini.WithHeaderLabels(map[string]string{"app": "bot"}),
+)
+agent := gollem.New(client)
+
+// per request
+ctx = gemini.ContextWithLabels(ctx, map[string]string{"tenant": "t-42"})
+_, err := agent.Execute(ctx, gollem.Text("..."))</code></pre>
+  <p><code>agent.Execute</code> は内部で <code>Session.Generate(ctx, …)</code> をツール呼び出しの回数だけ（例: 3回）実行する。各回の <code>buildEffectiveConfig</code> がクライアントの <code>{team: search}</code> と context の <code>{tenant: t-42}</code> を合成し、3回とも同じ次のリクエストになる。</p>
+  <figure>
+    <svg viewBox="0 0 760 210" role="img" aria-label="具体例でのリクエストとログエントリ">
+      <rect class="bx" x="10" y="20" width="230" height="170" rx="6"/>
+      <text class="t" x="22" y="44">Generate 1回目〜3回目</text>
+      <text class="s" x="22" y="68">ctx: tenant=t-42</text>
+      <text class="s" x="22" y="88">client: team=search, app=bot</text>
+      <rect class="bx" x="280" y="20" width="230" height="170" rx="6"/>
+      <text class="t" x="292" y="44">HTTP リクエスト（各回）</text>
+      <text class="m" x="292" y="70">POST …:generateContent</text>
+      <text class="m" x="292" y="92">x-goog-agent-platform-</text>
+      <text class="m" x="292" y="108"> observability-label-app: bot</text>
+      <text class="m" x="292" y="134">{"labels": {</text>
+      <text class="m" x="292" y="150">  "team": "search",</text>
+      <text class="m" x="292" y="166">  "tenant": "t-42"}, …}</text>
+      <rect class="bx" x="550" y="20" width="200" height="170" rx="6"/>
+      <text class="t" x="562" y="44">Cloud Logging</text>
+      <text class="s" x="562" y="68">inference_request に</text>
+      <text class="s" x="562" y="88">3エントリ（1回1件）</text>
+      <text class="s" x="562" y="112">各エントリにトークン数と</text>
+      <text class="s" x="562" y="132">上記のラベルが載る</text>
+      <text class="s" x="562" y="160">（ログ有効化は GCP 側）</text>
+      <path class="ac" d="M240,105 L278,105"/>
+      <path class="ar" d="M510,105 L548,105"/>
+    </svg>
+    <figcaption>左から、gollem の呼び出し、送られる HTTP リクエスト、Vertex AI が書くログ。青の矢印は gollem が組み立てて送る部分、灰色の矢印は Vertex AI 側の処理。</figcaption>
+  </figure>
+  <p>別テナントの処理では context だけを <code>{tenant: t-7}</code> に替えればよく、クライアントを作り直す必要はない。</p>
+
+  <h2>3. 設計判断 (Design Decisions)</h2>
+  <ul>
+    <li><strong>呼び出しごとのラベルの渡し方</strong> — 採用: <code>context.Context</code> に gemini パッケージ専用のキーで保持する / 却下: <code>gollem.GenerateOption</code> に汎用の <code>WithLabels</code> を足す（OpenAI・Claude・Ollama には同じ意味のラベルがなく、プロバイダに依存しない汎用オプションにすると意味が定義できない。また <code>gollem.Agent</code> 経由では呼び出し元が <code>GenerateOption</code> を渡せない）、却下: <code>gollem.SessionOption</code> に足す（同じ理由に加え、Agent の1回の実行の途中で変えられない）。context を使う前例として <code>llm/openai/usage_capture.go</code> がある。</li>
+    <li><strong>オプション名</strong> — 採用: <code>WithLabels</code>（API の <code>labels</code> フィールド、genai の <code>Labels</code> フィールドと同じ語）と <code>WithHeaderLabels</code>（ドキュメントの「ヘッダーラベル」）。context 用は <code>ContextWithLabels</code> / <code>ContextWithHeaderLabels</code>（標準ライブラリの <code>context.WithValue</code> と同じく「親 context から子 context を作る」ことを表すため Context を前に付ける） / 却下: <code>WithRequestLabels</code>（ドキュメントで「リクエストラベル」がボディとヘッダの両方を指す箇所があり、どちらか判別できない）。</li>
+    <li><strong>ヘッダの付け方</strong> — 採用: 1回の呼び出しの <code>GenerateContentConfig.HTTPOptions.Headers</code> に入れる（genai はクライアントの <code>HTTPOptions</code> とキー単位で合成する。<code>common.go</code> の <code>mergeHeaders</code>）/ 却下: <code>genai.ClientConfig.HTTPOptions.Headers</code> にクライアントのヘッダーラベルを入れる（context 由来のラベルで同じキーを上書きする規則を、gollem と genai の2箇所に分けることになる）。</li>
+    <li><strong>リクエストボディのラベルの検証</strong> — 採用: gollem では検証しない / 却下: GCP のラベル規則（小文字、63文字以下など）を gollem で検証する（規則は Google 側が決めるもので、Vertex AI がエラーで返すため二重管理になる）。ヘッダーラベルだけ検証するのは、不正な文字がヘッダ注入や送信前の net/http エラーになり、API の検証に届かないためである。</li>
+    <li><strong>ラベルを付ける API</strong> — 採用: <code>Generate</code> / <code>Stream</code> のみ / 却下: <code>CountToken</code>・<code>GenerateEmbedding</code> にも付ける（メタデータログの対象外で、ドキュメントの対象 API に合わない）。</li>
+  </ul>
+
+  <div class="decide">
+    <strong>Vertex AI 上の Claude（<code>claude.NewWithVertex</code> の <code>VertexClient</code>）にもヘッダーラベルを付けられるようにするか</strong>
+    <p>メタデータログは Vertex AI の Claude（<code>rawPredict</code> / <code>streamRawPredict</code>）も対象にしている。一方、Claude ではリクエストボディのラベルが <code>X-Vertex-AI-Labels</code> ヘッダ経由になりログには載らないこと、ヘッダーラベルが Claude で有効かどうかは、取得できたドキュメントの範囲では確認できなかった。</p>
+    <ul>
+      <li><strong>案A: 今回は Gemini のみ</strong> — この spec の範囲で実装する。採用した場合: Claude は別の変更で、動作を実機で確認してから対応する。</li>
+      <li><strong>案B: Claude の VertexClient にも <code>WithVertexHeaderLabels</code> と context 版を足す</strong> — 採用した場合: 変更範囲が <code>llm/claude</code> に広がり、ログに載るかを確認できないまま公開 API が増える。</li>
+    </ul>
+    <p>推奨: 案A — Gemini についてはドキュメントで動作が確認できる一方、Claude は未確認であり、確認できない API を公開すると後から変更しにくいため。この spec の本文はすべて案A を前提にしている。</p>
+  </div>
+
+  <h2>4. テスト計画 (Test Plan)</h2>
+  <p>単体テストでは、モックの <code>apiClient</code> が受け取った <code>genai.GenerateContentConfig</code> を検査する。送信の形式（ボディの <code>labels</code> とヘッダ名）は、genai の実クライアントを <code>httptest</code> のサーバに向けて、受信した HTTP リクエストを検査する。</p>
+  <figure>
+    <div class="scroll"><table>
+      <tr><th>要求・振る舞い</th><th>単体テスト <code>llm/gemini/client_test.go</code>（モック apiClient）</th><th>送信形式テスト <code>llm/gemini/client_test.go</code>（httptest + 実 genai）</th></tr>
+      <tr><td><strong>R1</strong> クライアントのボディラベル</td><td><span class="chip ok">T1 Generate に Labels</span><span class="chip ok">T2 Stream に Labels</span><span class="chip edge">T3 WithLabels 2回で合成</span></td><td><span class="chip ok">T12 body の labels</span></td></tr>
+      <tr><td><strong>R2</strong> クライアントのヘッダーラベル</td><td><span class="chip ok">T4 HTTPOptions.Headers</span></td><td><span class="chip ok">T13 ヘッダ名と値</span></td></tr>
+      <tr><td><strong>R3</strong> context のラベル</td><td><span class="chip ok">T5 context のみ</span><span class="chip edge">T6 入れ子の ContextWith</span></td><td>―</td></tr>
+      <tr><td><strong>R4</strong> context 優先</td><td><span class="chip edge">T7 同じキーの上書き</span></td><td>―</td></tr>
+      <tr><td><strong>R5</strong> ヘッダーラベル検証</td><td><span class="chip err">T8 New で不正キー</span><span class="chip err">T9 Generate で不正キー・値</span></td><td>―</td></tr>
+      <tr><td><strong>R6</strong> 未指定なら変化なし</td><td><span class="chip edge">T10 Labels/HTTPOptions が nil</span></td><td><span class="chip edge">T14 labels キーもヘッダもなし</span></td></tr>
+      <tr><td><strong>R7</strong> 防御的コピー</td><td><span class="chip edge">T11 渡した map の変更が無影響</span></td><td>―</td></tr>
+    </table></div>
+    <figcaption>行は要求、列はテストの置き場所、セルのラベルは検証項目を表す。<span class="chip ok">正常系</span><span class="chip edge">境界値</span><span class="chip err">異常系</span>。「―」はそこでは検証しないことを表す。R3〜R5・R7 は gollem 内部の合成と検証で決まり、送信形式には R1・R2 と同じ経路で現れるため、送信形式テストでは扱わない。Cloud Logging にエントリが出ることは GCP 側の設定に依存するため自動テストしない。</figcaption>
+  </figure>
+  <details><summary>各検証項目の内容（14件）</summary>
+    <ul class="tasks">
+      <li class="task todo"><strong>T1</strong> <code>WithLabels({team: search})</code> のクライアントのセッションで <code>Generate</code> → apiClient が受け取る config の <code>Labels</code> が <code>{team: search}</code></li>
+      <li class="task todo"><strong>T2</strong> T1 と同じ設定で <code>Stream</code> → 同じく <code>Labels</code> が <code>{team: search}</code></li>
+      <li class="task todo"><strong>T3</strong> <code>WithLabels({a: 1, b: 2})</code> の後に <code>WithLabels({b: 3})</code> → <code>Labels</code> が <code>{a: 1, b: 3}</code></li>
+      <li class="task todo"><strong>T4</strong> <code>WithHeaderLabels({app: bot})</code> で <code>Generate</code> → <code>HTTPOptions.Headers</code> の <code>x-goog-agent-platform-observability-label-app</code> が <code>bot</code></li>
+      <li class="task todo"><strong>T5</strong> クライアント設定なし、<code>ContextWithLabels({tenant: t-42})</code> と <code>ContextWithHeaderLabels({job: j1})</code> の ctx で <code>Generate</code> → <code>Labels</code> が <code>{tenant: t-42}</code>、ヘッダ <code>…-label-job: j1</code></li>
+      <li class="task todo"><strong>T6</strong> <code>ContextWithLabels({a: 1})</code> の子で <code>ContextWithLabels({b: 2})</code> → 子 ctx では <code>{a: 1, b: 2}</code>、親 ctx での <code>Generate</code> では <code>{a: 1}</code></li>
+      <li class="task todo"><strong>T7</strong> クライアント <code>{env: prod, team: search}</code>、ctx <code>{env: staging}</code> → <code>{env: staging, team: search}</code>。ヘッダーラベルでも同様</li>
+      <li class="task todo"><strong>T8</strong> <code>WithHeaderLabels</code> にキー <code>""</code> / <code>"a b"</code> / <code>"a\nb"</code> → <code>New</code> がエラー（検証は GCP に接続する前に行う）</li>
+      <li class="task todo"><strong>T9</strong> ctx のヘッダーラベルにキー <code>"a:b"</code>、または値 <code>"x\r\ny"</code> → <code>Generate</code> がエラーを返し apiClient は呼ばれない。<code>Stream</code> も同様にエラー</li>
+      <li class="task todo"><strong>T10</strong> ラベルを何も設定しない → config の <code>Labels</code> と <code>HTTPOptions</code> が nil</li>
+      <li class="task todo"><strong>T11</strong> <code>WithLabels(m)</code>・<code>ContextWithLabels(ctx, m)</code> の後に m を書き換える → 送られる <code>Labels</code> は書き換え前の値</li>
+      <li class="task todo"><strong>T12</strong> httptest サーバに向けた実 genai クライアントで <code>Generate</code> → 受信したボディの JSON に <code>"labels": {"team": "search", "tenant": "t-42"}</code></li>
+      <li class="task todo"><strong>T13</strong> 同じく → 受信したリクエストのヘッダ <code>X-Goog-Agent-Platform-Observability-Label-App</code> が <code>bot</code></li>
+      <li class="task todo"><strong>T14</strong> ラベルなしで同じく → ボディに <code>labels</code> キーがなく、<code>x-goog-agent-platform-observability-label-</code> で始まるヘッダもない</li>
+    </ul>
+  </details>
+
+  <h2>5. インターフェースとスキーマの定義 (Interfaces and Schemas)</h2>
+
+  <h3>永続化スキーマとマイグレーション</h3>
+  <p>該当なし（ラベルは履歴 <code>gollem.History</code> に保存しない。呼び出しごとに設定から組み立てる）。</p>
+
+  <h3>外的インターフェース</h3>
+  <ul>
+    <li>Vertex AI へのリクエスト: <code>generateContent</code> / <code>streamGenerateContent</code> のボディに <code>labels</code>（<code>map&lt;string,string&gt;</code>）を、ラベルがある場合だけ追加する。ヘッダ <code>x-goog-agent-platform-observability-label-{KEY}: {VALUE}</code> を、ヘッダーラベルがある場合だけ1ラベル1ヘッダで追加する。</li>
+    <li>必要な権限: リクエスト側に追加の IAM 権限は要らない。ログの有効化には <code>aiplatform.endpoints.setPublisherModelConfig</code> などが要るが、gollem の外の作業である。</li>
+  </ul>
+
+  <h3>重要な公開シグネチャ</h3>
+  <p>パッケージ <code>github.com/gollem-dev/gollem/llm/gemini</code> に次の4つを追加する。既存のシグネチャは変更しない。</p>
+<pre><code>// WithLabels sets request body labels sent with every Generate and Stream call.
+func WithLabels(labels map[string]string) Option
+
+// WithHeaderLabels sets header labels, sent as
+// "x-goog-agent-platform-observability-label-KEY: VALUE".
+func WithHeaderLabels(labels map[string]string) Option
+
+// ContextWithLabels returns a child context whose Generate/Stream calls add
+// labels to the request body labels, overriding the client's for equal keys.
+func ContextWithLabels(ctx context.Context, labels map[string]string) context.Context
+
+// ContextWithHeaderLabels is the header-label counterpart of ContextWithLabels.
+func ContextWithHeaderLabels(ctx context.Context, labels map[string]string) context.Context</code></pre>
+  <p><code>gemini.New</code> は、ヘッダーラベルが不正な場合に新たにエラーを返す（既存の戻り値の型のまま）。</p>
+
+  <h2>6. 実装計画 (Implementation Plan)</h2>
+  <p>変更の中心は <code>llm/gemini/client.go</code> の <code>buildEffectiveConfig</code> で、ラベルの保持・合成・検証を新しいファイル <code>labels.go</code> に分ける。</p>
+  <figure>
+    <svg viewBox="0 0 760 280" role="img" aria-label="変更するファイルと変更の要点">
+      <rect class="bn" x="10" y="20" width="350" height="90" rx="6"/>
+      <text class="t" x="22" y="44">llm/gemini/labels.go（新規）</text>
+      <text class="s" x="22" y="66">4つの公開関数、context のキー</text>
+      <text class="s" x="22" y="84">合成（context 優先）とヘッダーラベル検証</text>
+
+      <rect class="bx" x="400" y="20" width="350" height="90" rx="6"/>
+      <text class="t" x="412" y="44">llm/gemini/client.go（変更）</text>
+      <text class="s" x="412" y="66">Client/Session にラベルを保持、New で検証</text>
+      <text class="s" x="412" y="84">buildEffectiveConfig に ctx を渡して反映</text>
+
+      <rect class="bx" x="10" y="150" width="350" height="110" rx="6"/>
+      <text class="t" x="22" y="174">llm/gemini/labels_test.go（新規）</text>
+      <text class="t" x="22" y="194">llm/gemini/client_test.go（変更）</text>
+      <text class="s" x="22" y="218">T1〜T14</text>
+      <text class="s" x="22" y="238">export_test.go に必要な内部を公開</text>
+
+      <rect class="bx" x="400" y="150" width="350" height="110" rx="6"/>
+      <text class="t" x="412" y="174">docs/llm.md（変更）</text>
+      <text class="s" x="412" y="198">Gemini の節に「ラベルとメタデータログ」</text>
+      <text class="s" x="412" y="218">使い方、ログ有効化の案内、キーは小文字</text>
+      <text class="s" x="412" y="238">README の機能一覧に1行</text>
+
+      <path class="ar" d="M400,65 L362,65"/>
+      <path class="ar" d="M185,150 L185,112"/>
+      <path class="ar" d="M300,150 C340,130 400,130 450,112"/>
+    </svg>
+    <figcaption>箱は1つのファイル、緑枠は新規、灰色は変更。矢印は「呼び出す・検証する」依存の向き（矢印の元が先を使う）。テストファイル名は CLAUDE.md の規則（<code>abc.go</code> のテストは <code>abc_test.go</code>）に従い、labels.go の関数のテストは labels_test.go、Generate 経由のテストは client_test.go に置く。</figcaption>
+  </figure>
+  <h3>実装ステップ</h3>
+  <ul class="tasks">
+    <li class="task todo"><strong>Step 1</strong>: labels.go に公開関数・context のキー・合成・ヘッダーラベル検証を追加し、単体テスト（T3, T6, T8, T11 の合成・検証部分）を書く</li>
+    <li class="task todo"><strong>Step 2</strong>: client.go の Client / Session / New / buildEffectiveConfig にラベルを通し、Generate・Stream のテスト（T1, T2, T4, T5, T7, T9, T10）を書く</li>
+    <li class="task todo"><strong>Step 3</strong>: httptest と実 genai クライアントでの送信形式テスト（T12〜T14）を書く</li>
+    <li class="task todo"><strong>Step 4</strong>: docs/llm.md と README を更新する</li>
+    <li class="task todo"><strong>Step 5</strong>: go vet / go fmt / golangci-lint / gosec / go test を通す</li>
+  </ul>
+</article>
+</body>
+</html>
