@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
-	"net/http"
 	"strings"
 
 	"github.com/gollem-dev/gollem"
@@ -1339,25 +1337,8 @@ func (s *Session) buildEffectiveConfig(ctx context.Context, opts ...gollem.Gener
 	genCfg := gollem.NewGenerateConfig(opts...)
 	effectiveConfig := *s.config
 
-	if labels := vertexlabel.Merge(s.labels, labelsFromContext(ctx)); labels != nil {
-		effectiveConfig.Labels = labels
-	}
-	headerLabels := vertexlabel.MergeHeaderLabels(s.headerLabels, headerLabelsFromContext(ctx))
-	if err := vertexlabel.ValidateHeaderLabels(headerLabels); err != nil {
-		return nil, goerr.Wrap(err, "invalid header label given with ContextWithHeaderLabels")
-	}
-	if header := vertexlabel.Header(headerLabels); header != nil {
-		httpOptions := genai.HTTPOptions{}
-		if effectiveConfig.HTTPOptions != nil {
-			httpOptions = *effectiveConfig.HTTPOptions
-		}
-		merged := httpOptions.Headers.Clone()
-		if merged == nil {
-			merged = http.Header{}
-		}
-		maps.Copy(merged, header)
-		httpOptions.Headers = merged
-		effectiveConfig.HTTPOptions = &httpOptions
+	if err := applyLabels(ctx, &effectiveConfig, s.labels, s.headerLabels); err != nil {
+		return nil, err
 	}
 
 	if m := genCfg.MaxTokens(); m != nil {

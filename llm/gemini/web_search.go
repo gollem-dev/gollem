@@ -28,8 +28,17 @@ const webSearchInstruction = "Search the web with the given query and answer usi
 // WithWebSearchBlockedDomains is sent as excludeDomains.
 // WithWebSearchAllowedDomains returns gollem.ErrUnsupportedOperation, because
 // the API cannot limit the results to domains.
+//
+// The labels of the client and ctx are sent the same way as Generate does.
 func (c *Client) WebSearch(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error) {
-	return webSearch(ctx, &realAPIClient{client: c.client}, c.defaultModel, c.generationConfig, query, opts...)
+	config := &genai.GenerateContentConfig{}
+	if c.generationConfig != nil {
+		*config = *c.generationConfig
+	}
+	if err := applyLabels(ctx, config, c.labels, c.headerLabels); err != nil {
+		return nil, err
+	}
+	return webSearch(ctx, &realAPIClient{client: c.client}, c.defaultModel, config, query, opts...)
 }
 
 // webSearch is the body of Client.WebSearch, with the API client replaceable

@@ -42,6 +42,9 @@ type VertexClient struct {
 	// issued by another client of the same model. See WithVertexIssuerScope.
 	issuerScope string
 
+	// labels are the request labels set with WithVertexLabels.
+	labels map[string]string
+
 	// headerLabels are the header labels set with WithVertexHeaderLabels.
 	headerLabels map[string]string
 }
@@ -217,8 +220,9 @@ type VertexAnthropicSession struct {
 
 	structuredOutputs bool
 
-	// headerLabels are the client's header labels. They are merged with the
-	// context's header labels for each Generate/Stream call.
+	// labels and headerLabels are the client's labels. They are merged with
+	// the context's labels for each Generate/Stream call.
+	labels       map[string]string
 	headerLabels map[string]string
 }
 
@@ -250,6 +254,7 @@ func (c *VertexClient) NewSession(ctx context.Context, options ...gollem.Session
 		issuer:       issuer,
 
 		structuredOutputs: c.structuredOutputs,
+		labels:            c.labels,
 		headerLabels:      c.headerLabels,
 	}
 
@@ -300,7 +305,7 @@ func (s *VertexAnthropicSession) Generate(ctx context.Context, input []gollem.In
 		return nil, err
 	}
 
-	labelOpts, err := vertexHeaderLabelOptions(ctx, s.headerLabels)
+	labelOpts, err := vertexLabelOptions(ctx, s.labels, s.headerLabels)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +364,7 @@ func (s *VertexAnthropicSession) Stream(ctx context.Context, input []gollem.Inpu
 		return nil, err
 	}
 
-	labelOpts, err := vertexHeaderLabelOptions(ctx, s.headerLabels)
+	labelOpts, err := vertexLabelOptions(ctx, s.labels, s.headerLabels)
 	if err != nil {
 		return nil, err
 	}

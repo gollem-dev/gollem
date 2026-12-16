@@ -177,12 +177,13 @@ ctx = gemini.ContextWithLabels(ctx, map[string]string{"tenant": "t-42"})
 ctx = gemini.ContextWithHeaderLabels(ctx, map[string]string{"job": "nightly"})
 ```
 
-- Labels from the context are merged with the client's labels for each `Generate` and `Stream` call; the context wins for an equal key. A nested `ContextWith...` call adds to the labels of its parent context.
+- Labels are sent with `Generate`, `Stream` and `WebSearch`. Labels from the context are merged with the client's labels for each call; the context wins for an equal key. A nested `ContextWith...` call adds to the labels of its parent context.
 - Request body labels and header labels are separate: a key in one is not merged into the other.
-- `New` returns an error for a header label whose key is not a valid HTTP header name token or whose value contains a control character other than tab. For a label set on the context, `Generate` and `Stream` return the error without sending the request.
+- `New` returns an error for a header label whose key is not a valid HTTP header name token or whose value contains a control character other than tab. For a label set on the context, `Generate`, `Stream` and `WebSearch` return the error without sending the request.
 - Header label keys are converted to lower case, because HTTP header names are case insensitive: `Tenant` set on the context overrides `tenant` set on the client.
 - The format of request body labels is validated by Vertex AI, not by gollem.
-- `CountToken` and `GenerateEmbedding` send no labels; `countTokens` and `embedContent` are not logged. `WebSearch` sends no labels either.
+- `CountToken` and `GenerateEmbedding` send no labels: Vertex AI accepts no labels on `countTokens` and `embedContent`, and does not log them.
+- Vertex AI limits labels (up to 64 request body labels per call; keys and values of lower case letters, digits, `_` and `-`, at most 63 characters) and records at most 32 headers per log entry. See [Custom metadata labels](https://docs.cloud.google.com/gemini/platform/models/capabilities/add-labels-to-api-calls).
 - Without labels, the request is the same as before: no `labels` field and no label header.
 
 ### Environment Variables
@@ -444,17 +445,26 @@ client, err := claude.NewWithVertex(ctx, region, projectID,
 
 `WithVertexIssuerScope` works like `claude.WithIssuerScope` (see [Thinking and Issuer Scope](#thinking-and-issuer-scope)). A Vertex AI client and an Anthropic API client with the same model and scope send each other's thinking blocks. Whether the two services accept each other's signatures has not been confirmed, so set different scopes when you use both.
 
-#### Header Labels
+#### Labels
 
 ```go
 client, err := claude.NewWithVertex(ctx, region, projectID,
+    // Request labels: sent in the X-Vertex-AI-Labels header. They reach Cloud Billing.
+    claude.WithVertexLabels(map[string]string{"team": "search"}),
+    // Header labels: "x-goog-agent-platform-observability-label-KEY: VALUE". They reach the
+    // inference request metadata log.
     claude.WithVertexHeaderLabels(map[string]string{"app": "bot"}),
 )
 
+ctx = claude.ContextWithVertexLabels(ctx, map[string]string{"tenant": "t-42"})
 ctx = claude.ContextWithVertexHeaderLabels(ctx, map[string]string{"tenant": "t-42"})
 ```
 
-`WithVertexHeaderLabels` and `ContextWithVertexHeaderLabels` attach header labels (`x-goog-agent-platform-observability-label-KEY: VALUE`) to every `Generate` and `Stream` call, for the [inference request metadata log](#labels-and-inference-request-metadata-logging) of Vertex AI. They merge, validate and lower-case keys the same way as the Gemini header labels. `CountToken` and `WebSearch` send no labels. The context functions are separate per package: labels set with `gemini.ContextWithHeaderLabels` do not reach a `VertexClient`. gollem sends the headers; whether Vertex AI writes them to the log for Claude models follows Vertex AI's behavior. Request body labels are not provided, because for Claude they go in the `X-Vertex-AI-Labels` header and reach only Cloud Billing, not the log.
+These attach [labels](https://docs.cloud.google.com/gemini/platform/models/capabilities/add-labels-to-api-calls) to every `Generate`, `Stream` and `WebSearch` call of a `VertexClient`. They merge, validate and lower-case header label keys the same way as the [Gemini labels](#labels-and-inference-request-metadata-logging).
+
+- Claude takes request labels in the `X-Vertex-AI-Labels` header (base64 of a JSON object) instead of the request body. They reach Cloud Billing but are not written to the inference request metadata log; use header labels for the log. Vertex AI returns an error for a partner model that does not support request labels, and accepts up to 32 of them per call.
+- The context functions are separate per package: labels set with `gemini.ContextWithLabels` or `gemini.ContextWithHeaderLabels` do not reach a `VertexClient`.
+- `CountToken` and `GenerateEmbedding` send no labels.
 
 ### Authentication
 

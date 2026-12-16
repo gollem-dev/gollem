@@ -2,7 +2,9 @@ package claude_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,16 +68,20 @@ func newHeaderRecordingServer(t *testing.T) *headerRecordingServer {
 	return s
 }
 
-func (s *headerRecordingServer) session(t *testing.T, options ...claude.VertexOption) gollem.Session {
+func (s *headerRecordingServer) client(t *testing.T, options ...claude.VertexOption) *claude.VertexClient {
 	t.Helper()
 	anthropicClient := anthropic.NewClient(
 		option.WithAPIKey("test-key"),
 		option.WithBaseURL(s.srv.URL),
 		option.WithMaxRetries(0),
 	)
-	client := claude.NewVertexClientWithAnthropicClient(&anthropicClient,
+	return claude.NewVertexClientWithAnthropicClient(&anthropicClient,
 		append([]claude.VertexOption{claude.WithVertexModel("claude-test")}, options...)...)
-	session, err := client.NewSession(context.Background())
+}
+
+func (s *headerRecordingServer) session(t *testing.T, options ...claude.VertexOption) gollem.Session {
+	t.Helper()
+	session, err := s.client(t, options...).NewSession(context.Background())
 	gt.NoError(t, err)
 	return session
 }
@@ -114,6 +120,40 @@ func TestVertexHeaderLabels(t *testing.T) {
 		}
 	})
 
+	t.Run("request labels are sent as base64 JSON in X-Vertex-AI-Labels", func(t *testing.T) {
+		srv := newHeaderRecordingServer(t)
+		session := srv.session(t, claude.WithVertexLabels(map[string]string{"team": "search", "env": "prod"}))
+		ctx := claude.ContextWithVertexLabels(context.Background(), map[string]string{"env": "staging"})
+
+		_, err := session.Generate(ctx, input)
+		gt.NoError(t, err)
+		raw, err := base64.StdEncoding.DecodeString(srv.lastHeader(t).Get("X-Vertex-AI-Labels"))
+		gt.NoError(t, err)
+		var labels map[string]string
+		gt.NoError(t, json.Unmarshal(raw, &labels))
+		gt.Equal(t, map[string]string{"team": "search", "env": "staging"}, labels)
+	})
+
+	t.Run("WebSearch sends request labels and header labels", func(t *testing.T) {
+		srv := newHeaderRecordingServer(t)
+		client := srv.client(t,
+			claude.WithVertexLabels(map[string]string{"team": "search"}),
+			claude.WithVertexHeaderLabels(map[string]string{"app": "bot"}),
+		)
+		ctx := claude.ContextWithVertexHeaderLabels(context.Background(), map[string]string{"job": "j1"})
+
+		_, err := client.WebSearch(ctx, "q")
+		// The stub server answers without searching; the request is what this
+		// test checks.
+		gt.True(t, errors.Is(err, gollem.ErrNoWebSearch))
+		h := srv.lastHeader(t)
+		gt.Equal(t, "bot", h.Get(vertexHeaderLabelPrefix+"app"))
+		gt.Equal(t, "j1", h.Get(vertexHeaderLabelPrefix+"job"))
+		raw, err := base64.StdEncoding.DecodeString(h.Get("X-Vertex-AI-Labels"))
+		gt.NoError(t, err)
+		gt.Equal(t, `{"team":"search"}`, string(raw))
+	})
+
 	t.Run("Stream sends the labels", func(t *testing.T) {
 		srv := newHeaderRecordingServer(t)
 		session := srv.session(t, claude.WithVertexHeaderLabels(map[string]string{"app": "bot"}))
@@ -135,6 +175,7 @@ func TestVertexHeaderLabels(t *testing.T) {
 		for name := range srv.lastHeader(t) {
 			gt.False(t, strings.HasPrefix(strings.ToLower(name), vertexHeaderLabelPrefix))
 		}
+		gt.Equal(t, "", srv.lastHeader(t).Get("X-Vertex-AI-Labels"))
 	})
 
 	t.Run("an invalid context label fails before the request", func(t *testing.T) {
@@ -145,6 +186,8 @@ func TestVertexHeaderLabels(t *testing.T) {
 		_, err := session.Generate(ctx, input)
 		gt.Error(t, err)
 		_, err = session.Stream(ctx, input)
+		gt.Error(t, err)
+		_, err = srv.client(t).WebSearch(ctx, "q")
 		gt.Error(t, err)
 		srv.mu.Lock()
 		defer srv.mu.Unlock()

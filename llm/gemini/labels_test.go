@@ -199,6 +199,11 @@ func TestContextWithLabels(t *testing.T) {
 			_, err = session.Stream(ctx, []gollem.Input{gollem.Text("hi")})
 			gt.Error(t, err)
 			gt.A(t, rec.configs).Length(0)
+
+			// WebSearch validates before it reaches the genai client, so a
+			// client without one is enough here.
+			_, err = gemini.NewClientWithOptions().WebSearch(ctx, "q")
+			gt.Error(t, err)
 		}
 	})
 }

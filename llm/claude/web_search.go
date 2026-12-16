@@ -32,9 +32,14 @@ func (c *Client) WebSearch(ctx context.Context, query string, opts ...gollem.Web
 }
 
 // WebSearch runs one web search through Vertex AI. It behaves the same as
-// Client.WebSearch.
+// Client.WebSearch, and sends the labels of the client and ctx the same way as
+// Generate does.
 func (c *VertexClient) WebSearch(ctx context.Context, query string, opts ...gollem.WebSearchOption) (*gollem.WebSearchResult, error) {
-	return webSearch(ctx, &realAPIClient{client: c.client}, c.defaultModel, c.params, query, opts...)
+	labelOpts, err := vertexLabelOptions(ctx, c.labels, c.headerLabels)
+	if err != nil {
+		return nil, err
+	}
+	return webSearch(ctx, &realAPIClient{client: c.client, requestOptions: labelOpts}, c.defaultModel, c.params, query, opts...)
 }
 
 // webSearch is the web search shared by Client and VertexClient.

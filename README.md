@@ -23,7 +23,7 @@ GO for Large LanguagE Model (GOLLEM)
   - Labels for Cloud Billing and the Vertex AI inference request metadata log (see [Labels](docs/llm.md#labels-and-inference-request-metadata-logging))
 - [x] **Anthropic Claude** (see [models](https://docs.anthropic.com/en/docs/about-claude/models/all-models))
   - Direct access via Anthropic API
-  - Via Google Vertex AI (see [LLM Provider Configuration](docs/llm.md#claude-vertex-ai))
+  - Via Google Vertex AI (see [LLM Provider Configuration](docs/llm.md#claude-vertex-ai)), with labels for Cloud Billing and the inference request metadata log (see [Labels](docs/llm.md#labels))
 - [x] **OpenAI** (see [models](https://platform.openai.com/docs/models))
 - [x] **Ollama** (local or remote Ollama server, and Ollama Cloud; see [LLM Provider Configuration](docs/llm.md#ollama))
 

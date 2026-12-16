@@ -2847,7 +2847,15 @@ func TestLabelsOnTheWire(t *testing.T) {
 		header http.Header
 		body   map[string]any
 	}
-	run := func(t *testing.T, ctx context.Context, options ...gemini.Option) received {
+	generate := func(ctx context.Context, client *gemini.Client) error {
+		session, err := client.NewSession(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = session.Generate(ctx, []gollem.Input{gollem.Text("hi")})
+		return err
+	}
+	runWith := func(t *testing.T, ctx context.Context, call func(context.Context, *gemini.Client) error, options ...gemini.Option) (received, error) {
 		t.Helper()
 		var got received
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2866,9 +2874,11 @@ func TestLabelsOnTheWire(t *testing.T) {
 			HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL},
 		}, options...)
 		gt.NoError(t, err)
-		session, err := client.NewSession(ctx)
-		gt.NoError(t, err)
-		_, err = session.Generate(ctx, []gollem.Input{gollem.Text("hi")})
+		return got, call(ctx, client)
+	}
+	run := func(t *testing.T, ctx context.Context, options ...gemini.Option) received {
+		t.Helper()
+		got, err := runWith(t, ctx, generate, options...)
 		gt.NoError(t, err)
 		return got
 	}
@@ -2881,6 +2891,24 @@ func TestLabelsOnTheWire(t *testing.T) {
 		)
 		gt.Equal(t, any(map[string]any{"team": "search", "tenant": "t-42"}), got.body["labels"])
 		gt.Equal(t, "bot", got.header.Get("X-Goog-Agent-Platform-Observability-Label-App"))
+	})
+
+	t.Run("WebSearch sends body labels and header labels", func(t *testing.T) {
+		ctx := gemini.ContextWithHeaderLabels(context.Background(), map[string]string{"job": "j1"})
+		webSearch := func(ctx context.Context, client *gemini.Client) error {
+			_, err := client.WebSearch(ctx, "q")
+			return err
+		}
+		got, err := runWith(t, ctx, webSearch,
+			gemini.WithLabels(map[string]string{"team": "search"}),
+			gemini.WithHeaderLabels(map[string]string{"app": "bot"}),
+		)
+		// The stub server answers without grounding, so the search itself
+		// reports that no search ran; the request is what this test checks.
+		gt.True(t, errors.Is(err, gollem.ErrNoWebSearch))
+		gt.Equal(t, any(map[string]any{"team": "search"}), got.body["labels"])
+		gt.Equal(t, "bot", got.header.Get("X-Goog-Agent-Platform-Observability-Label-App"))
+		gt.Equal(t, "j1", got.header.Get("X-Goog-Agent-Platform-Observability-Label-Job"))
 	})
 
 	t.Run("no labels sends neither", func(t *testing.T) {
