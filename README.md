@@ -20,6 +20,7 @@ GO for Large LanguagE Model (GOLLEM)
 ## Supported LLMs
 
 - [x] **Gemini** (see [models](https://ai.google.dev/gemini-api/docs/models?hl=ja))
+  - Labels for Cloud Billing and the Vertex AI inference request metadata log (see [Labels](docs/llm.md#labels-and-inference-request-metadata-logging))
 - [x] **Anthropic Claude** (see [models](https://docs.anthropic.com/en/docs/about-claude/models/all-models))
   - Direct access via Anthropic API
   - Via Google Vertex AI (see [LLM Provider Configuration](docs/llm.md#claude-vertex-ai))

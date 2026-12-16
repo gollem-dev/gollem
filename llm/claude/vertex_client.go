@@ -7,6 +7,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/anthropics/anthropic-sdk-go/vertex"
 	"github.com/gollem-dev/gollem"
+	"github.com/gollem-dev/gollem/internal/vertexlabel"
 	"github.com/gollem-dev/gollem/trace"
 	"github.com/m-mizutani/goerr/v2"
 )
@@ -40,6 +41,9 @@ type VertexClient struct {
 	// issuerScope distinguishes this client's provider-bound data from data
 	// issued by another client of the same model. See WithVertexIssuerScope.
 	issuerScope string
+
+	// headerLabels are the header labels set with WithVertexHeaderLabels.
+	headerLabels map[string]string
 }
 
 // VertexOption is a function that configures a VertexClient.
@@ -185,6 +189,9 @@ func NewWithVertex(ctx context.Context, region, projectID string, options ...Ver
 	}
 
 	client := newConfiguredVertexClient(options...)
+	if err := vertexlabel.ValidateHeaderLabels(client.headerLabels); err != nil {
+		return nil, goerr.Wrap(err, "invalid header label given with WithVertexHeaderLabels")
+	}
 
 	// Create Anthropic client with Vertex AI integration
 	anthropicClient := anthropic.NewClient(
@@ -209,6 +216,10 @@ type VertexAnthropicSession struct {
 	issuer gollem.Issuer
 
 	structuredOutputs bool
+
+	// headerLabels are the client's header labels. They are merged with the
+	// context's header labels for each Generate/Stream call.
+	headerLabels map[string]string
 }
 
 // Model returns the model name this client generates through. It is the name
@@ -239,6 +250,7 @@ func (c *VertexClient) NewSession(ctx context.Context, options ...gollem.Session
 		issuer:       issuer,
 
 		structuredOutputs: c.structuredOutputs,
+		headerLabels:      c.headerLabels,
 	}
 
 	return session, nil
@@ -288,6 +300,11 @@ func (s *VertexAnthropicSession) Generate(ctx context.Context, input []gollem.In
 		return nil, err
 	}
 
+	labelOpts, err := vertexHeaderLabelOptions(ctx, s.headerLabels)
+	if err != nil {
+		return nil, err
+	}
+
 	// Start LLM call trace span
 	var traceData *trace.LLMCallData
 	var llmErr error
@@ -296,7 +313,8 @@ func (s *VertexAnthropicSession) Generate(ctx context.Context, input []gollem.In
 		defer func() { h.EndLLMCall(ctx, traceData, llmErr) }()
 	}
 
-	resp, err := s.client.Messages.New(ctx, msgParams, option.WithRequestTimeout(defaultNonStreamingTimeout))
+	reqOpts := append([]option.RequestOption{option.WithRequestTimeout(defaultNonStreamingTimeout)}, labelOpts...)
+	resp, err := s.client.Messages.New(ctx, msgParams, reqOpts...)
 	if err != nil {
 		llmErr = err
 		opts := tokenLimitErrorOptions(err)
@@ -341,13 +359,18 @@ func (s *VertexAnthropicSession) Stream(ctx context.Context, input []gollem.Inpu
 		return nil, err
 	}
 
+	labelOpts, err := vertexHeaderLabelOptions(ctx, s.headerLabels)
+	if err != nil {
+		return nil, err
+	}
+
 	// Start LLM call trace span
 	traceHandler := trace.HandlerFrom(ctx)
 	if traceHandler != nil {
 		ctx = traceHandler.StartLLMCall(ctx)
 	}
 
-	ch, err := generateClaudeStream(s.client.Messages.NewStreaming(ctx, msgParams), &s.messages, messages)
+	ch, err := generateClaudeStream(s.client.Messages.NewStreaming(ctx, msgParams, labelOpts...), &s.messages, messages)
 	if err != nil {
 		if traceHandler != nil {
 			traceHandler.EndLLMCall(ctx, nil, err)
