@@ -15,6 +15,9 @@ import (
 //
 //		// make and configure a mocked gollem.LLMClient
 //		mockedLLMClient := &LLMClientMock{
+//			DecideFunc: func(ctx context.Context, input []gollem.Input, questions map[string]gollem.DecisionQuestion) (*gollem.DecisionResult, error) {
+//				panic("mock out the Decide method")
+//			},
 //			GenerateEmbeddingFunc: func(ctx context.Context, dimension int, input []string) ([][]float64, error) {
 //				panic("mock out the GenerateEmbedding method")
 //			},
@@ -31,6 +34,9 @@ import (
 //
 //	}
 type LLMClientMock struct {
+	// DecideFunc mocks the Decide method.
+	DecideFunc func(ctx context.Context, input []gollem.Input, questions map[string]gollem.DecisionQuestion) (*gollem.DecisionResult, error)
+
 	// GenerateEmbeddingFunc mocks the GenerateEmbedding method.
 	GenerateEmbeddingFunc func(ctx context.Context, dimension int, input []string) ([][]float64, error)
 
@@ -42,6 +48,15 @@ type LLMClientMock struct {
 
 	// calls tracks calls to the methods.
 	calls struct {
+		// Decide holds details about calls to the Decide method.
+		Decide []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Input is the input argument value.
+			Input []gollem.Input
+			// Questions is the questions argument value.
+			Questions map[string]gollem.DecisionQuestion
+		}
 		// GenerateEmbedding holds details about calls to the GenerateEmbedding method.
 		GenerateEmbedding []struct {
 			// Ctx is the ctx argument value.
@@ -68,9 +83,54 @@ type LLMClientMock struct {
 			Opts []gollem.WebSearchOption
 		}
 	}
+	lockDecide            sync.RWMutex
 	lockGenerateEmbedding sync.RWMutex
 	lockNewSession        sync.RWMutex
 	lockWebSearch         sync.RWMutex
+}
+
+// Decide calls DecideFunc.
+func (mock *LLMClientMock) Decide(ctx context.Context, input []gollem.Input, questions map[string]gollem.DecisionQuestion) (*gollem.DecisionResult, error) {
+	callInfo := struct {
+		Ctx       context.Context
+		Input     []gollem.Input
+		Questions map[string]gollem.DecisionQuestion
+	}{
+		Ctx:       ctx,
+		Input:     input,
+		Questions: questions,
+	}
+	mock.lockDecide.Lock()
+	mock.calls.Decide = append(mock.calls.Decide, callInfo)
+	mock.lockDecide.Unlock()
+	if mock.DecideFunc == nil {
+		var (
+			decisionResultOut *gollem.DecisionResult
+			errOut            error
+		)
+		return decisionResultOut, errOut
+	}
+	return mock.DecideFunc(ctx, input, questions)
+}
+
+// DecideCalls gets all the calls that were made to Decide.
+// Check the length with:
+//
+//	len(mockedLLMClient.DecideCalls())
+func (mock *LLMClientMock) DecideCalls() []struct {
+	Ctx       context.Context
+	Input     []gollem.Input
+	Questions map[string]gollem.DecisionQuestion
+} {
+	var calls []struct {
+		Ctx       context.Context
+		Input     []gollem.Input
+		Questions map[string]gollem.DecisionQuestion
+	}
+	mock.lockDecide.RLock()
+	calls = mock.calls.Decide
+	mock.lockDecide.RUnlock()
+	return calls
 }
 
 // GenerateEmbedding calls GenerateEmbeddingFunc.

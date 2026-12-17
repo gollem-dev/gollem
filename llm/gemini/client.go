@@ -40,6 +40,10 @@ type Client struct {
 	// It can be overridden using WithEmbeddingModel option.
 	embeddingModel string
 
+	// decisionModel is the model to use for Decide.
+	// It can be overridden using WithDecisionModel option.
+	decisionModel string
+
 	// gcpOptions are additional options for Google Cloud Platform.
 	// They can be set using WithGoogleCloudOptions.
 	gcpOptions []option.ClientOption
@@ -80,6 +84,16 @@ func WithModel(model string) Option {
 func WithEmbeddingModel(model string) Option {
 	return func(c *Client) {
 		c.embeddingModel = model
+	}
+}
+
+// WithDecisionModel sets the model to use for Decide.
+// Default: DefaultDecisionModel ("gemini-decision-2")
+//
+// Experimental: Decide may change in a breaking way in a future release.
+func WithDecisionModel(model string) Option {
+	return func(c *Client) {
+		c.decisionModel = model
 	}
 }
 
@@ -262,6 +276,7 @@ func newConfiguredClient(projectID, location string, options ...Option) *Client 
 		location:         location,
 		defaultModel:     DefaultModel,
 		embeddingModel:   DefaultEmbeddingModel,
+		decisionModel:    DefaultDecisionModel,
 		contentType:      gollem.ContentTypeText,
 		generationConfig: &genai.GenerateContentConfig{},
 	}

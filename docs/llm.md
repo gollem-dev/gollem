@@ -149,6 +149,54 @@ res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchBlock
 - `WithWebSearchBlockedDomains` is sent as `excludeDomains`. `WithWebSearchAllowedDomains` returns `gollem.ErrUnsupportedOperation`.
 - `ErrNoWebSearch` is returned when the response has no grounding queries. Gemini reports no per-search error code, so `*gollem.WebSearchError` is not returned.
 
+#### Decision (Gemini, Experimental)
+
+> **Experimental:** `Decide`, `gemini.WithDecisionModel`, `gemini.DefaultDecisionModel`, `openai.WithDecisionModel`, `openai.DefaultDecisionModel` and the decision types of the `gollem` package (`DecisionQuestion`, `NoulQuestion`, `ChoiceQuestion`, `ScoreQuestion`, `DecisionAnswer`, `NoulAnswer`, `ChoiceAnswer`, `ScoreAnswer`, `RefusalAnswer`, `DecisionResult`) may change in a breaking way in a future release, without a major version bump. The Gemini Decisions API is in Preview.
+
+`Decide` is a method of `gollem.LLMClient`, like `GenerateEmbedding` and `WebSearch`. `gemini.Client.Decide` calls the [Gemini Decisions API](https://docs.cloud.google.com/gemini/platform/models/capabilities/decisions) once: it evaluates every question against the shared input in a single pass and returns calibrated probabilities. The OpenAI client supports it too; see [Decision (OpenAI, Experimental)](#decision-openai-experimental). The other built-in clients return `gollem.ErrUnsupportedOperation`.
+
+```go
+res, err := client.Decide(ctx,
+    []gollem.Input{gollem.Text("My card was charged twice for the same order.")},
+    map[string]gollem.DecisionQuestion{
+        "is_complaint": gollem.NoulQuestion{
+            Instructions:    "Is the customer complaining?",
+            TrueDescription: "the customer reports a problem", // optional
+        },
+        "team": gollem.ChoiceQuestion{
+            Instructions: "Which team should handle this message?",
+            Criteria:     map[string]string{"billing": "payments and refunds", "shipping": "delivery issues"},
+        },
+        "urgency": gollem.ScoreQuestion{
+            Instructions: "How urgent is this message?",
+            Criteria:     []string{"not urgent", "somewhat urgent", "very urgent"}, // index = level
+        },
+    })
+if err != nil {
+    return err
+}
+if res.Refusal != nil {
+    // the input was blocked; res.Answers is empty
+}
+for id, a := range res.Answers {
+    switch v := a.(type) {
+    case *gollem.NoulAnswer:
+        fmt.Println(id, "P(true) =", v.Noul)
+    case *gollem.ChoiceAnswer:
+        fmt.Println(id, v.Choice, v.Probabilities)
+    case *gollem.ScoreAnswer:
+        fmt.Println(id, v.Score, v.Probabilities, v.Legend)
+    }
+}
+fmt.Println("input tokens:", res.InputToken)
+```
+
+- The model is `gemini.DefaultDecisionModel` (`gemini-decision-2`); change it with `gemini.WithDecisionModel`. The client's generation config, system prompt and labels are not used, because the Decisions API accepts none of them.
+- `input` accepts `gollem.Text`, `gollem.Image` and `gollem.PDF`. Another input type, an empty input, no question, or a question with empty `Instructions` returns `gollem.ErrInvalidParameter` before sending. The other limits (for example 2 to 255 options of a `ChoiceQuestion`) are checked by the API.
+- A blocked input is reported in `DecisionResult.Refusal` (`Reason` is `prompt_feedback.block_reason`, `Explanation` is `prompt_feedback.block_reason_message`), not as an error.
+- Only input tokens are billed: `InputToken` is `usage.total_input_tokens` and `CacheReadInputToken` is `usage.total_cached_tokens`. `CacheCreationInputToken` is 0.
+- The request is sent once; the SDK's retries are turned off.
+
 #### Issuer Scope
 
 ```go
@@ -601,6 +649,20 @@ res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchAllow
 - `Results` are the sources the search consulted, then any other URL the answer cited. Titles come from the `url_citation` annotations, so a source the answer did not cite has no title. `Excerpts` and `PageAge` are empty: the API returns no page text or page age.
 - Domain options are sent as `filters.allowed_domains` / `filters.blocked_domains`.
 - A `web_search_call` with status `failed` returns `*gollem.WebSearchError` with `Code` "failed"; the API gives no more detailed code.
+
+#### Decision (OpenAI, Experimental)
+
+> **Experimental:** see [Decision (Gemini, Experimental)](#decision-gemini-experimental). `Decide` and its types may change in a breaking way in a future release.
+
+`openai.Client.Decide` calls the [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`POST /decisions` on the client's base URL) once. The usage is the same as for Gemini.
+
+- The model is `openai.DefaultDecisionModel` (`gpt-6-luna`); change it with `openai.WithDecisionModel`. The client's generation parameters and system prompt are not used.
+- go-openai has no Decisions API, so the request is sent with `net/http`, the client's API key and base URL (`https://api.openai.com/v1` when `WithBaseURL` is not given). It is sent once and not retried.
+- `input` is sent as one user message. `gollem.Text` becomes `input_text` and `gollem.Image` becomes `input_image` with a base64 data URL. `gollem.PDF` returns `gollem.ErrUnsupportedOperation`, because the API accepts no files.
+- Questions are sent sorted by ID, with the ID as `name`. `NoulQuestion` is sent as `predicate`, `ChoiceQuestion` as `choice` (the option IDs as `value`, sorted, and their descriptions as `description`) and `ScoreQuestion` as `score` (each element of `Criteria` as the `label` of a level, lowest first; the API takes 2 to 10 levels). `TrueDescription` and `FalseDescription` of `NoulQuestion` return `gollem.ErrUnsupportedOperation`, because `predicate` has no field for them.
+- `NoulAnswer.Noul` is `probability`, and `NoulAnswer.Confidence` is calculated by gollem as `max(Noul, 1 - Noul)`. `ScoreAnswer.Legend` holds the `label` of each level.
+- An answer of type `refusal` becomes `*gollem.RefusalAnswer`. `DecisionResult.Refusal` is not set.
+- `InputToken` is `usage.input_tokens`, `CacheReadInputToken` is `usage.input_tokens_details.cached_tokens` and `CacheCreationInputToken` is `usage.input_tokens_details.cache_write_tokens`.
 
 #### Issuer Scope
 

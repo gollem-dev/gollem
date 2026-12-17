@@ -62,6 +62,14 @@ type Client struct {
 	// It can be overridden using WithEmbeddingModel option.
 	embeddingModel string
 
+	// decisionModel is the model to use for Decide.
+	// It can be overridden using WithDecisionModel option.
+	decisionModel string
+
+	// apiKey is the API key, kept for Decide, which go-openai does not
+	// support and which is sent with net/http.
+	apiKey string
+
 	// baseURL is the custom base URL for the OpenAI API.
 	// If empty, uses the default OpenAI API endpoints.
 	baseURL string
@@ -108,6 +116,16 @@ func WithModel(modelName string) Option {
 func WithEmbeddingModel(modelName string) Option {
 	return func(c *Client) {
 		c.embeddingModel = modelName
+	}
+}
+
+// WithDecisionModel sets the model to use for Decide.
+// Default: DefaultDecisionModel ("gpt-6-luna")
+//
+// Experimental: Decide may change in a breaking way in a future release.
+func WithDecisionModel(modelName string) Option {
+	return func(c *Client) {
+		c.decisionModel = modelName
 	}
 }
 
@@ -239,6 +257,8 @@ func New(ctx context.Context, apiKey string, options ...Option) (*Client, error)
 	client := &Client{
 		defaultModel:   DefaultModel,
 		embeddingModel: DefaultEmbeddingModel,
+		decisionModel:  DefaultDecisionModel,
+		apiKey:         apiKey,
 		baseURL:        "", // Default empty, will be set by options
 		contentType:    gollem.ContentTypeText,
 	}

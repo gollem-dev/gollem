@@ -29,6 +29,10 @@ func (m *mockLLMClient) WebSearch(ctx context.Context, query string, opts ...gol
 	return nil, nil
 }
 
+func (m *mockLLMClient) Decide(ctx context.Context, input []gollem.Input, questions map[string]gollem.DecisionQuestion) (*gollem.DecisionResult, error) {
+	return nil, nil
+}
+
 // mockSession is a mock implementation of gollem.Session for testing
 type mockSession struct {
 	generateCount int

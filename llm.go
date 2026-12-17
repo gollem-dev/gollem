@@ -25,6 +25,19 @@ type LLMClient interface {
 	// ErrNoWebSearch when the model answered without searching. It does not
 	// retry.
 	WebSearch(ctx context.Context, query string, opts ...WebSearchOption) (*WebSearchResult, error)
+	// Decide evaluates questions against input in one request and returns the
+	// calibrated answer to each, keyed by the IDs of questions. input is
+	// evaluated once and shared by all questions. The Gemini client (the
+	// Gemini Decisions API) and the OpenAI client (the OpenAI Decisions API)
+	// support it; the other built-in clients return ErrUnsupportedOperation.
+	// It returns ErrInvalidParameter before sending when a question or an
+	// input is invalid, and ErrUnsupportedOperation when the provider cannot
+	// send a given input or question field. It does not retry.
+	//
+	// Experimental: Decide, its arguments and its result may change in a
+	// breaking way in a future release, without a major version bump. The
+	// Gemini Decisions API is in Preview.
+	Decide(ctx context.Context, input []Input, questions map[string]DecisionQuestion) (*DecisionResult, error)
 }
 
 // ModelNamer is implemented by an LLMClient that can report the model it

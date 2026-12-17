@@ -85,6 +85,8 @@ type LLMClient interface {
     NewSession(ctx context.Context, options ...SessionOption) (Session, error)
     GenerateEmbedding(ctx context.Context, dimension int, input []string) ([][]float64, error)
     WebSearch(ctx context.Context, query string, opts ...WebSearchOption) (*WebSearchResult, error)
+    // Experimental: may change in a breaking way. Gemini and OpenAI support it.
+    Decide(ctx context.Context, input []Input, questions map[string]DecisionQuestion) (*DecisionResult, error)
 }
 
 type Session interface {
