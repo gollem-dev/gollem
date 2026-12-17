@@ -10,6 +10,7 @@ import (
 	"github.com/gollem-dev/gollem"
 	"github.com/gollem-dev/gollem/internal/convert"
 	gollemschema "github.com/gollem-dev/gollem/internal/schema"
+	"github.com/gollem-dev/gollem/internal/vertexlabel"
 	"github.com/gollem-dev/gollem/trace"
 	"github.com/m-mizutani/goerr/v2"
 	"google.golang.org/api/option"
@@ -55,6 +56,12 @@ type Client struct {
 	// issuerScope distinguishes this client's provider-bound data from data
 	// issued by another client of the same model. See WithIssuerScope.
 	issuerScope string
+
+	// labels are the request body labels set with WithLabels.
+	labels map[string]string
+
+	// headerLabels are the header labels set with WithHeaderLabels.
+	headerLabels map[string]string
 }
 
 // Option is a configuration option for the Gemini client.
@@ -282,13 +289,20 @@ func New(ctx context.Context, projectID, location string, options ...Option) (*C
 		return nil, goerr.New("location is required")
 	}
 
-	client := newConfiguredClient(projectID, location, options...)
-
-	// Create client configuration for Vertex AI backend
-	config := &genai.ClientConfig{
+	return newClient(ctx, &genai.ClientConfig{
 		Project:  projectID,
 		Location: location,
 		Backend:  genai.BackendVertexAI,
+	}, options...)
+}
+
+// newClient builds a Client from the options and a genai client created with
+// config. It is split out of New so that tests can point config at a local
+// server.
+func newClient(ctx context.Context, config *genai.ClientConfig, options ...Option) (*Client, error) {
+	client := newConfiguredClient(config.Project, config.Location, options...)
+	if err := vertexlabel.ValidateHeaderLabels(client.headerLabels); err != nil {
+		return nil, goerr.Wrap(err, "invalid header label given with WithHeaderLabels")
 	}
 
 	genaiClient, err := genai.NewClient(ctx, config)
@@ -378,6 +392,8 @@ func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption
 		historyContents: historyContents,
 		issuer:          issuer,
 		cfg:             cfg,
+		labels:          c.labels,
+		headerLabels:    c.headerLabels,
 	}
 
 	return session, nil
@@ -403,6 +419,11 @@ type Session struct {
 
 	// cfg is the session configuration
 	cfg gollem.SessionConfig
+
+	// labels and headerLabels are the client's labels. They are merged with
+	// the context's labels for each Generate/Stream call.
+	labels       map[string]string
+	headerLabels map[string]string
 }
 
 func (s *Session) History() (*gollem.History, error) {
@@ -693,18 +714,20 @@ func (s *Session) Generate(ctx context.Context, input []gollem.Input, opts ...go
 			newTurnContents = append(newTurnContents, userContent)
 		}
 
+		// Build effective config with per-call overrides. An invalid option or
+		// label fails here, before a trace span is started for a call that is
+		// never sent.
+		effectiveConfig, err := s.buildEffectiveConfig(ctx, opts...)
+		if err != nil {
+			return nil, err
+		}
+
 		// Start LLM call trace span
 		var geminiTraceData *trace.LLMCallData
 		var llmErr error
 		if h := trace.HandlerFrom(ctx); h != nil {
 			ctx = h.StartLLMCall(ctx)
 			defer func() { h.EndLLMCall(ctx, geminiTraceData, llmErr) }()
-		}
-
-		// Build effective config with per-call overrides
-		effectiveConfig, err := s.buildEffectiveConfig(opts...)
-		if err != nil {
-			return nil, err
 		}
 
 		// Call the API
@@ -844,6 +867,14 @@ func (s *Session) Stream(ctx context.Context, input []gollem.Input, opts ...goll
 			newTurnContents = append(newTurnContents, userContent)
 		}
 
+		// Build effective config with per-call overrides. It is built before
+		// the goroutine starts so that an invalid option or label is returned
+		// by Stream itself, before a trace span is started.
+		effectiveConfig, err := s.buildEffectiveConfig(ctx, opts...)
+		if err != nil {
+			return nil, err
+		}
+
 		// Start LLM call trace span
 		traceHandler := trace.HandlerFrom(ctx)
 		if traceHandler != nil {
@@ -861,13 +892,6 @@ func (s *Session) Stream(ctx context.Context, input []gollem.Input, opts ...goll
 			var streamErr error
 			if traceHandler != nil {
 				defer func() { traceHandler.EndLLMCall(ctx, streamTraceData, streamErr) }()
-			}
-
-			// Build effective config with per-call overrides
-			effectiveConfig, err := s.buildEffectiveConfig(opts...)
-			if err != nil {
-				streamChan <- &gollem.ContentResponse{Error: err}
-				return
 			}
 
 			// Get the streaming response from API
@@ -1306,10 +1330,17 @@ func convertResponseSchemaToGenai(param *gollem.Parameter) (*genai.Schema, error
 	return schema, nil
 }
 
-// buildEffectiveConfig creates a copy of the session config with per-call overrides applied.
-func (s *Session) buildEffectiveConfig(opts ...gollem.GenerateOption) (*genai.GenerateContentConfig, error) {
+// buildEffectiveConfig creates a copy of the session config with per-call
+// overrides and the labels of the client and ctx applied. s.config itself is
+// not changed.
+func (s *Session) buildEffectiveConfig(ctx context.Context, opts ...gollem.GenerateOption) (*genai.GenerateContentConfig, error) {
 	genCfg := gollem.NewGenerateConfig(opts...)
 	effectiveConfig := *s.config
+
+	if err := applyLabels(ctx, &effectiveConfig, s.labels, s.headerLabels); err != nil {
+		return nil, err
+	}
+
 	if m := genCfg.MaxTokens(); m != nil {
 		if *m > math.MaxInt32 || *m < 0 {
 			return nil, goerr.New("maxTokens out of int32 range", goerr.V("maxTokens", *m))

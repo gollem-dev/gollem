@@ -18,10 +18,15 @@ type apiClient interface {
 // realAPIClient wraps the actual Claude client
 type realAPIClient struct {
 	client *anthropic.Client
+
+	// requestOptions are added to every MessagesNew call, such as the label
+	// headers of a VertexClient.
+	requestOptions []option.RequestOption
 }
 
 func (r *realAPIClient) MessagesNew(ctx context.Context, params anthropic.MessageNewParams) (*anthropic.Message, error) {
-	return r.client.Messages.New(ctx, params, option.WithRequestTimeout(defaultNonStreamingTimeout))
+	opts := append([]option.RequestOption{option.WithRequestTimeout(defaultNonStreamingTimeout)}, r.requestOptions...)
+	return r.client.Messages.New(ctx, params, opts...)
 }
 
 func (r *realAPIClient) MessagesNewStreaming(ctx context.Context, params anthropic.MessageNewParams) *ssestream.Stream[anthropic.MessageStreamEventUnion] {

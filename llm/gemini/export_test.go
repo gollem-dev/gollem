@@ -83,3 +83,7 @@ func SetSessionConfig(s *Session, config *genai.GenerateContentConfig) {
 func SetSessionCfg(s *Session, cfg gollem.SessionConfig) {
 	s.cfg = cfg
 }
+
+// NewWithClientConfig builds a Client the way New does, with a genai client
+// created from config, so that tests can point it at a local server.
+var NewWithClientConfig = newClient
