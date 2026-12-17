@@ -12,7 +12,7 @@ require (
 	github.com/sashabaranov/go-openai v1.43.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	google.golang.org/api v0.278.0
-	google.golang.org/genai v1.53.0
+	google.golang.org/genai v1.84.0
 )
 
 require (

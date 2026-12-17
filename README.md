@@ -145,6 +145,26 @@ for _, r := range res.Results {
 fmt.Println("billed searches:", res.WebSearchRequests, "tokens:", res.InputToken, res.OutputToken)
 ```
 
+### Decision (Experimental)
+
+Evaluate yes/no, multiple-choice and rubric-scored questions against one input in a single request with `LLMClient.Decide`, and get calibrated probabilities. Only the Gemini client supports it (the Gemini Decisions API, in Preview); the other clients return `gollem.ErrUnsupportedOperation`. **`Decide` and its types are experimental and may change in a breaking way in a future release.** [Learn more →](docs/llm.md#decision-gemini-experimental)
+
+```go
+res, err := client.Decide(ctx, []gollem.Input{gollem.Text("My card was charged twice.")},
+	map[string]gollem.DecisionQuestion{
+		"is_complaint": gollem.NoulQuestion{Instructions: "Is the customer complaining?"},
+		"team": gollem.ChoiceQuestion{
+			Instructions: "Which team should handle this message?",
+			Criteria:     map[string]string{"billing": "payments and refunds", "shipping": "delivery issues"},
+		},
+	})
+if err != nil {
+	return err
+}
+team := res.Answers["team"].(*gollem.ChoiceAnswer)
+fmt.Println(team.Choice, team.Probabilities)
+```
+
 ### Structured Output
 
 Constrain LLM responses to a JSON Schema. [Learn more →](docs/schema.md)

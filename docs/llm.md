@@ -149,6 +149,54 @@ res, err := client.WebSearch(ctx, "latest Go release", gollem.WithWebSearchBlock
 - `WithWebSearchBlockedDomains` is sent as `excludeDomains`. `WithWebSearchAllowedDomains` returns `gollem.ErrUnsupportedOperation`.
 - `ErrNoWebSearch` is returned when the response has no grounding queries. Gemini reports no per-search error code, so `*gollem.WebSearchError` is not returned.
 
+#### Decision (Gemini, Experimental)
+
+> **Experimental:** `Decide`, `gemini.WithDecisionModel`, `gemini.DefaultDecisionModel` and the decision types of the `gollem` package (`DecisionQuestion`, `NoulQuestion`, `ChoiceQuestion`, `ScoreQuestion`, `DecisionAnswer`, `NoulAnswer`, `ChoiceAnswer`, `ScoreAnswer`, `DecisionResult`) may change in a breaking way in a future release, without a major version bump. The Gemini Decisions API is in Preview.
+
+`Decide` is a method of `gollem.LLMClient`, like `GenerateEmbedding` and `WebSearch`. `gemini.Client.Decide` calls the [Gemini Decisions API](https://docs.cloud.google.com/gemini/platform/models/capabilities/decisions) once: it evaluates every question against the shared input in a single pass and returns calibrated probabilities. The other built-in clients return `gollem.ErrUnsupportedOperation`.
+
+```go
+res, err := client.Decide(ctx,
+    []gollem.Input{gollem.Text("My card was charged twice for the same order.")},
+    map[string]gollem.DecisionQuestion{
+        "is_complaint": gollem.NoulQuestion{
+            Instructions:    "Is the customer complaining?",
+            TrueDescription: "the customer reports a problem", // optional
+        },
+        "team": gollem.ChoiceQuestion{
+            Instructions: "Which team should handle this message?",
+            Criteria:     map[string]string{"billing": "payments and refunds", "shipping": "delivery issues"},
+        },
+        "urgency": gollem.ScoreQuestion{
+            Instructions: "How urgent is this message?",
+            Criteria:     []string{"not urgent", "somewhat urgent", "very urgent"}, // index = level
+        },
+    })
+if err != nil {
+    return err
+}
+if res.Refusal != nil {
+    // the input was blocked; res.Answers is empty
+}
+for id, a := range res.Answers {
+    switch v := a.(type) {
+    case *gollem.NoulAnswer:
+        fmt.Println(id, "P(true) =", v.Noul)
+    case *gollem.ChoiceAnswer:
+        fmt.Println(id, v.Choice, v.Probabilities)
+    case *gollem.ScoreAnswer:
+        fmt.Println(id, v.Score, v.Probabilities, v.Legend)
+    }
+}
+fmt.Println("input tokens:", res.InputToken)
+```
+
+- The model is `gemini.DefaultDecisionModel` (`gemini-decision-2`); change it with `gemini.WithDecisionModel`. The client's generation config, system prompt and labels are not used, because the Decisions API accepts none of them.
+- `input` accepts `gollem.Text`, `gollem.Image` and `gollem.PDF`. Another input type, an empty input, no question, or a question with empty `Instructions` returns `gollem.ErrInvalidParameter` before sending. The other limits (for example 2 to 255 options of a `ChoiceQuestion`) are checked by the API.
+- A blocked input is reported in `DecisionResult.Refusal` (`Reason` is `prompt_feedback.block_reason`, `Explanation` is `prompt_feedback.block_reason_message`), not as an error.
+- Only input tokens are billed: `InputToken` is `usage.total_input_tokens` and `CacheReadInputToken` is `usage.total_cached_tokens`.
+- The request is sent once; the SDK's retries are turned off.
+
 #### Issuer Scope
 
 ```go
