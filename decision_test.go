@@ -19,6 +19,7 @@ func TestDecisionTypes(t *testing.T) {
 		&gollem.NoulAnswer{Noul: 0.8, Confidence: 0.8},
 		&gollem.ChoiceAnswer{Choice: "a", Confidence: 0.6},
 		&gollem.ScoreAnswer{Score: 0.5, Confidence: 0.5},
+		&gollem.RefusalAnswer{},
 	}
 	var kinds []string
 	for _, a := range answers {
@@ -29,7 +30,9 @@ func TestDecisionTypes(t *testing.T) {
 			kinds = append(kinds, "choice")
 		case *gollem.ScoreAnswer:
 			kinds = append(kinds, "score")
+		case *gollem.RefusalAnswer:
+			kinds = append(kinds, "refusal")
 		}
 	}
-	gt.Equal(t, []string{"noul", "choice", "score"}, kinds)
+	gt.Equal(t, []string{"noul", "choice", "score", "refusal"}, kinds)
 }

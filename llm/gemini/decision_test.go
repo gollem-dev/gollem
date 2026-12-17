@@ -287,5 +287,8 @@ func TestDecideLive(t *testing.T) {
 	choice, ok := res.Answers["intent"].(*gollem.ChoiceAnswer)
 	gt.True(t, ok).Required()
 	gt.Equal(t, "billing", choice.Choice)
-	t.Logf("result: %+v", res)
+	for id, a := range res.Answers {
+		t.Logf("answer %s: %#v", id, a)
+	}
+	t.Logf("usage: input=%d cache_read=%d cache_creation=%d", res.InputToken, res.CacheReadInputToken, res.CacheCreationInputToken)
 }

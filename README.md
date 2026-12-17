@@ -147,7 +147,7 @@ fmt.Println("billed searches:", res.WebSearchRequests, "tokens:", res.InputToken
 
 ### Decision (Experimental)
 
-Evaluate yes/no, multiple-choice and rubric-scored questions against one input in a single request with `LLMClient.Decide`, and get calibrated probabilities. Only the Gemini client supports it (the Gemini Decisions API, in Preview); the other clients return `gollem.ErrUnsupportedOperation`. **`Decide` and its types are experimental and may change in a breaking way in a future release.** [Learn more →](docs/llm.md#decision-gemini-experimental)
+Evaluate yes/no, multiple-choice and rubric-scored questions against one input in a single request with `LLMClient.Decide`, and get calibrated probabilities. The Gemini client (the Gemini Decisions API, in Preview) and the OpenAI client (the OpenAI Decisions API) support it; the other clients return `gollem.ErrUnsupportedOperation`. **`Decide` and its types are experimental and may change in a breaking way in a future release.** [Learn more →](docs/llm.md#decision-gemini-experimental)
 
 ```go
 res, err := client.Decide(ctx, []gollem.Input{gollem.Text("My card was charged twice.")},
